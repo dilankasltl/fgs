@@ -12,6 +12,12 @@ import {
   ChevronRight,
   Filter,
   Barcode,
+  Sun,
+  Moon,
+  Layers,
+  Calendar,
+  Boxes,
+  RotateCcw,
 } from "lucide-react";
 import FgsTab from "@/components/FgsTab";
 
@@ -60,6 +66,7 @@ function fmtNum(n: number | undefined | null): string {
 }
 
 export default function Dashboard() {
+  const [theme, setTheme] = useState<"light" | "dark">("dark");
   const [activeTab, setActiveTab] = useState<"balance" | "orders" | "fgs">(
     "balance"
   );
@@ -85,9 +92,33 @@ export default function Dashboard() {
   // Order Names state
   const [orders, setOrders] = useState<LiveOrder[]>([]);
   const [loadingOrders, setLoadingOrders] = useState(false);
+  const [ordersError, setOrdersError] = useState<string | null>(null);
   const [orderSearch, setOrderSearch] = useState("");
   const [selectedOrderCol, setSelectedOrderCol] = useState<string>("");
   const [itemSearch, setItemSearch] = useState("");
+
+  // Initialize theme from localStorage or system preference
+  useEffect(() => {
+    const saved = localStorage.getItem("fgs-theme");
+    const prefersDark =
+      window.matchMedia &&
+      window.matchMedia("(prefers-color-scheme: dark)").matches;
+    const initial: "light" | "dark" =
+      saved === "light" || saved === "dark"
+        ? saved
+        : prefersDark
+        ? "dark"
+        : "light";
+    setTheme(initial);
+    document.documentElement.classList.toggle("dark", initial === "dark");
+  }, []);
+
+  function toggleTheme() {
+    const next = theme === "dark" ? "light" : "dark";
+    setTheme(next);
+    localStorage.setItem("fgs-theme", next);
+    document.documentElement.classList.toggle("dark", next === "dark");
+  }
 
   const fetchBalance = useCallback(
     async (page: number, q: string, activeOnly: boolean) => {
@@ -132,6 +163,7 @@ export default function Dashboard() {
 
   const fetchOrders = useCallback(async () => {
     setLoadingOrders(true);
+    setOrdersError(null);
     try {
       const res = await fetch("/api/data?view=orders", { cache: "no-store" });
       const data = await res.json();
@@ -146,6 +178,9 @@ export default function Dashboard() {
         );
       }
     } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : "Failed to load live orders.";
+      setOrdersError(msg);
       console.error(err);
     } finally {
       setLoadingOrders(false);
@@ -155,6 +190,13 @@ export default function Dashboard() {
   useEffect(() => {
     fetchOrders();
   }, [fetchOrders]);
+
+  // Ensure orders are loaded whenever user opens Order Names tab
+  useEffect(() => {
+    if (activeTab === "orders" && orders.length === 0 && !loadingOrders) {
+      fetchOrders();
+    }
+  }, [activeTab, orders.length, loadingOrders, fetchOrders]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -227,70 +269,103 @@ export default function Dashboard() {
     );
   }, [selectedOrder, itemSearch]);
 
+  const totalLiveOrderQty = useMemo(
+    () => orders.reduce((acc, o) => acc + (o.orderQty || 0), 0),
+    [orders]
+  );
+
+  const totalAllocatedFgs = useMemo(
+    () => orders.reduce((acc, o) => acc + (o.fgsTotal || 0), 0),
+    [orders]
+  );
+
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900">
+    <div className="min-h-screen bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors">
       {/* Top Bar */}
-      <header className="border-b border-slate-200 bg-white sticky top-0 z-20">
-        <div className="mx-auto max-w-[1600px] px-4 py-3 sm:px-6">
+      <header className="sticky top-0 z-30 border-b border-slate-200/80 dark:border-slate-800 bg-white/85 dark:bg-slate-900/85 backdrop-blur-md">
+        <div className="mx-auto max-w-[1600px] px-4 py-3.5 sm:px-6">
           <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
             <div className="flex flex-wrap items-center gap-3">
-              <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-slate-900 text-white font-bold text-sm">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-600 via-blue-600 to-cyan-500 text-white font-extrabold text-sm shadow-sm">
                 FGS
               </div>
               <div>
-                <h1 className="text-lg font-semibold leading-tight text-slate-900">
-                  Order Balance &amp; Live Orders
-                </h1>
-                <p className="text-xs text-slate-500">
-                  Sheet: <span className="font-medium text-slate-700">ORDER BALANCE</span>
+                <div className="flex items-center gap-2.5">
+                  <h1 className="text-lg font-bold tracking-tight text-slate-900 dark:text-white">
+                    Order Balance &amp; Live Orders
+                  </h1>
+                  {meta?.liveMonth && (
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 dark:bg-emerald-500/15 px-2.5 py-0.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300 ring-1 ring-inset ring-emerald-500/30">
+                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                      Live: {meta.liveMonth}
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Sheet:{" "}
+                  <span className="font-semibold text-slate-700 dark:text-slate-200">
+                    ORDER BALANCE
+                  </span>
                   {meta?.syncedAt && (
                     <>
                       {" · "}Last synced:{" "}
-                      <span className="font-medium text-slate-700">
+                      <span className="font-medium text-slate-700 dark:text-slate-300">
                         {new Date(meta.syncedAt).toLocaleString()}
                       </span>
                     </>
                   )}
                 </p>
               </div>
-              {meta?.liveMonth && (
-                <span className="inline-flex items-center rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-600/20">
-                  Live Month: {meta.liveMonth}
-                </span>
-              )}
             </div>
 
-            {/* Sync Form */}
-            <form
-              onSubmit={handleSync}
-              className="flex flex-1 max-w-2xl items-center gap-2"
-            >
-              <input
-                type="url"
-                value={dropboxUrl}
-                onChange={(e) => setDropboxUrl(e.target.value)}
-                placeholder="Dropbox Excel link (uses default .env DROPBOX_URL if blank)"
-                className="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs text-slate-800 placeholder:text-slate-400 focus:border-slate-500 focus:bg-white focus:outline-none"
-              />
-              <button
-                type="submit"
-                disabled={syncing}
-                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-60 cursor-pointer"
-              >
-                <RefreshCw
-                  className={`h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`}
+            {/* Sync Form + Theme Toggle */}
+            <div className="flex flex-1 max-w-2xl items-center gap-2">
+              <form onSubmit={handleSync} className="flex flex-1 items-center gap-2">
+                <input
+                  type="url"
+                  value={dropboxUrl}
+                  onChange={(e) => setDropboxUrl(e.target.value)}
+                  placeholder="Dropbox Excel link (uses default .env DROPBOX_URL if blank)"
+                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3.5 py-2 text-xs text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-indigo-500 focus:bg-white dark:focus:bg-slate-900 focus:outline-none"
                 />
-                {syncing ? "Syncing..." : "Sync Dropbox"}
+                <button
+                  type="submit"
+                  disabled={syncing}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-gradient-to-r from-indigo-600 to-blue-600 px-4 py-2 text-xs font-semibold text-white shadow-sm hover:from-indigo-500 hover:to-blue-500 disabled:opacity-60 cursor-pointer transition-all"
+                >
+                  <RefreshCw
+                    className={`h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`}
+                  />
+                  {syncing ? "Syncing..." : "Sync Dropbox"}
+                </button>
+              </form>
+
+              <button
+                type="button"
+                onClick={toggleTheme}
+                aria-label="Toggle dark or light mode"
+                title={
+                  theme === "dark"
+                    ? "Switch to Light Mode"
+                    : "Switch to Dark Mode"
+                }
+                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-amber-300 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer transition-colors"
+              >
+                {theme === "dark" ? (
+                  <Sun className="h-4 w-4" />
+                ) : (
+                  <Moon className="h-4 w-4" />
+                )}
               </button>
-            </form>
+            </div>
           </div>
 
           {syncStatus && (
             <div
-              className={`mt-2.5 flex items-center gap-2 rounded-lg px-3 py-2 text-xs ${
+              className={`mt-2.5 flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs ${
                 syncStatus.type === "success"
-                  ? "bg-emerald-50 text-emerald-800 border border-emerald-200"
-                  : "bg-red-50 text-red-800 border border-red-200"
+                  ? "bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-200 border border-emerald-200 dark:border-emerald-800/60"
+                  : "bg-red-50 dark:bg-red-950/50 text-red-800 dark:text-red-200 border border-red-200 dark:border-red-800/60"
               }`}
             >
               {syncStatus.type === "success" ? (
@@ -303,14 +378,14 @@ export default function Dashboard() {
           )}
 
           {/* Tabs */}
-          <div className="mt-3 flex items-center gap-1 border-t border-slate-100 pt-2">
+          <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-slate-200/70 dark:border-slate-800 pt-2.5">
             <button
               type="button"
               onClick={() => setActiveTab("balance")}
-              className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium transition-colors cursor-pointer ${
+              className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition-all cursor-pointer ${
                 activeTab === "balance"
-                  ? "bg-slate-900 text-white"
-                  : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                  ? "bg-slate-900 dark:bg-indigo-600 text-white shadow-sm"
+                  : "text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white"
               }`}
             >
               <Package className="h-4 w-4" />
@@ -319,8 +394,8 @@ export default function Dashboard() {
                 <span
                   className={`rounded-full px-2 py-0.5 text-xs ${
                     activeTab === "balance"
-                      ? "bg-slate-700 text-slate-100"
-                      : "bg-slate-200 text-slate-700"
+                      ? "bg-white/20 text-white"
+                      : "bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300"
                   }`}
                 >
                   {fmtNum(meta.totalTyres)}
@@ -331,23 +406,23 @@ export default function Dashboard() {
             <button
               type="button"
               onClick={() => setActiveTab("orders")}
-              className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium transition-colors cursor-pointer ${
+              className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition-all cursor-pointer ${
                 activeTab === "orders"
-                  ? "bg-slate-900 text-white"
-                  : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                  ? "bg-slate-900 dark:bg-indigo-600 text-white shadow-sm"
+                  : "text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white"
               }`}
             >
               <ClipboardList className="h-4 w-4" />
               Order Names ({meta?.liveMonth || "Live"})
-              {orders.length > 0 && (
+              {(orders.length > 0 || (meta?.totalLiveOrders ?? 0) > 0) && (
                 <span
                   className={`rounded-full px-2 py-0.5 text-xs ${
                     activeTab === "orders"
-                      ? "bg-slate-700 text-slate-100"
-                      : "bg-slate-200 text-slate-700"
+                      ? "bg-white/20 text-white"
+                      : "bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300"
                   }`}
                 >
-                  {orders.length}
+                  {orders.length || meta?.totalLiveOrders}
                 </span>
               )}
             </button>
@@ -355,25 +430,97 @@ export default function Dashboard() {
             <button
               type="button"
               onClick={() => setActiveTab("fgs")}
-              className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium transition-colors cursor-pointer ${
+              className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition-all cursor-pointer ${
                 activeTab === "fgs"
-                  ? "bg-slate-900 text-white"
-                  : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                  ? "bg-slate-900 dark:bg-indigo-600 text-white shadow-sm"
+                  : "text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white"
               }`}
             >
               <Barcode className="h-4 w-4" />
-              FGS
+              FGS Scanner
+              {totalAllocatedFgs > 0 && (
+                <span
+                  className={`rounded-full px-2 py-0.5 text-xs ${
+                    activeTab === "fgs"
+                      ? "bg-white/20 text-white"
+                      : "bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300"
+                  }`}
+                >
+                  {fmtNum(totalAllocatedFgs)}
+                </span>
+              )}
             </button>
           </div>
         </div>
       </header>
 
-      <main className="mx-auto max-w-[1600px] px-4 py-5 sm:px-6">
+      <main className="mx-auto max-w-[1600px] px-4 py-5 sm:px-6 space-y-5">
+        {/* Top KPI Cards */}
+        {meta && (
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-sm flex items-center justify-between">
+              <div>
+                <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                  Total Tyre SKUs
+                </p>
+                <p className="mt-1 text-2xl font-bold text-slate-900 dark:text-white tabular-nums">
+                  {fmtNum(meta.totalTyres)}
+                </p>
+              </div>
+              <div className="h-10 w-10 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 flex items-center justify-center">
+                <Boxes className="h-5 w-5" />
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-sm flex items-center justify-between">
+              <div>
+                <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                  Live Month ({meta.liveMonth})
+                </p>
+                <p className="mt-1 text-2xl font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
+                  {fmtNum(orders.length || meta.totalLiveOrders)} Orders
+                </p>
+              </div>
+              <div className="h-10 w-10 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
+                <Calendar className="h-5 w-5" />
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-sm flex items-center justify-between">
+              <div>
+                <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                  Total Order Qty ({meta.liveMonth})
+                </p>
+                <p className="mt-1 text-2xl font-bold text-indigo-600 dark:text-indigo-400 tabular-nums">
+                  {fmtNum(totalLiveOrderQty)}
+                </p>
+              </div>
+              <div className="h-10 w-10 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center">
+                <Layers className="h-5 w-5" />
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-sm flex items-center justify-between">
+              <div>
+                <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                  FGS Allocated Qty
+                </p>
+                <p className="mt-1 text-2xl font-bold text-slate-900 dark:text-white tabular-nums">
+                  {fmtNum(totalAllocatedFgs)}
+                </p>
+              </div>
+              <div className="h-10 w-10 rounded-xl bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 flex items-center justify-center">
+                <Barcode className="h-5 w-5" />
+              </div>
+            </div>
+          </div>
+        )}
+
         {!meta && !loadingBalance && !loadingOrders && (
-          <div className="mb-5 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900 flex items-center justify-between gap-4">
+          <div className="rounded-2xl border border-amber-200 dark:border-amber-800/60 bg-amber-50 dark:bg-amber-950/40 p-4 text-sm text-amber-900 dark:text-amber-200 flex items-center justify-between gap-4">
             <div>
               <p className="font-semibold">No data synced to MongoDB yet.</p>
-              <p className="text-xs text-amber-700 mt-0.5">
+              <p className="text-xs text-amber-700 dark:text-amber-300 mt-0.5">
                 Click &ldquo;Sync Dropbox&rdquo; above to import the{" "}
                 <code>ORDER BALANCE</code> sheet into MongoDB.
               </p>
@@ -382,7 +529,7 @@ export default function Dashboard() {
               type="button"
               onClick={() => handleSync()}
               disabled={syncing}
-              className="rounded-lg bg-amber-900 px-3.5 py-2 text-xs font-medium text-white hover:bg-amber-800 cursor-pointer"
+              className="rounded-xl bg-amber-900 dark:bg-amber-600 px-4 py-2 text-xs font-semibold text-white hover:bg-amber-800 dark:hover:bg-amber-500 cursor-pointer"
             >
               {syncing ? "Syncing..." : "Sync Now"}
             </button>
@@ -392,7 +539,7 @@ export default function Dashboard() {
         {/* TAB 1: ORDER BALANCE */}
         {activeTab === "balance" && (
           <section className="space-y-4">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between bg-white p-3.5 rounded-xl border border-slate-200">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between bg-white dark:bg-slate-900 p-3.5 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-sm">
               <div className="relative flex-1 max-w-md">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
                 <input
@@ -403,12 +550,12 @@ export default function Dashboard() {
                     setBalancePage(1);
                   }}
                   placeholder="Search by PID2 or Tyre name..."
-                  className="w-full rounded-lg border border-slate-300 bg-slate-50 pl-9 pr-3 py-1.5 text-sm focus:border-slate-500 focus:bg-white focus:outline-none"
+                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 pl-9 pr-3 py-2 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:border-indigo-500 focus:bg-white dark:focus:bg-slate-900 focus:outline-none"
                 />
               </div>
 
               <div className="flex flex-wrap items-center gap-3">
-                <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer select-none">
+                <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-300 cursor-pointer select-none">
                   <input
                     type="checkbox"
                     checked={onlyActiveTyres}
@@ -416,15 +563,15 @@ export default function Dashboard() {
                       setOnlyActiveTyres(e.target.checked);
                       setBalancePage(1);
                     }}
-                    className="h-4 w-4 rounded border-slate-300 text-slate-900"
+                    className="h-4 w-4 rounded border-slate-300 dark:border-slate-700 accent-indigo-600"
                   />
-                  <Filter className="h-3.5 w-3.5 text-slate-500" />
+                  <Filter className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" />
                   Active / non-zero rows only
                 </label>
 
-                <span className="text-xs text-slate-500">
+                <span className="text-xs text-slate-500 dark:text-slate-400">
                   Showing{" "}
-                  <span className="font-semibold text-slate-800">
+                  <span className="font-semibold text-slate-800 dark:text-slate-200">
                     {fmtNum(balanceTotal)}
                   </span>{" "}
                   tyres
@@ -432,46 +579,46 @@ export default function Dashboard() {
               </div>
             </div>
 
-            <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
+            <div className="overflow-hidden rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm">
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
-                  <thead className="bg-slate-100 text-slate-700 uppercase tracking-wider border-b border-slate-200">
+                  <thead className="bg-slate-100 dark:bg-slate-800/90 text-slate-700 dark:text-slate-300 uppercase tracking-wider border-b border-slate-200 dark:border-slate-800">
                     <tr>
-                      <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
+                      <th className="px-3 py-3 font-semibold whitespace-nowrap">
                         PID2
                       </th>
-                      <th className="px-3 py-2.5 font-semibold min-w-[260px]">
+                      <th className="px-3 py-3 font-semibold min-w-[260px]">
                         Tyre name
                       </th>
-                      <th className="px-3 py-2.5 font-semibold text-right whitespace-nowrap">
+                      <th className="px-3 py-3 font-semibold text-right whitespace-nowrap">
                         Total Prod. Bal
                       </th>
-                      <th className="px-3 py-2.5 font-semibold text-right whitespace-nowrap">
+                      <th className="px-3 py-3 font-semibold text-right whitespace-nowrap">
                         This Month Prod. Bal
                       </th>
-                      <th className="px-3 py-2.5 font-semibold text-right whitespace-nowrap">
+                      <th className="px-3 py-3 font-semibold text-right whitespace-nowrap">
                         LEFT
                       </th>
-                      <th className="px-3 py-2.5 font-semibold text-right whitespace-nowrap">
+                      <th className="px-3 py-3 font-semibold text-right whitespace-nowrap">
                         RIGHT
                       </th>
-                      <th className="px-3 py-2.5 font-semibold text-right whitespace-nowrap">
+                      <th className="px-3 py-3 font-semibold text-right whitespace-nowrap">
                         Total Req. Pcs
                       </th>
-                      <th className="px-3 py-2.5 font-semibold text-right whitespace-nowrap">
+                      <th className="px-3 py-3 font-semibold text-right whitespace-nowrap">
                         This Month Req. Pcs
                       </th>
-                      <th className="px-3 py-2.5 font-semibold text-right whitespace-nowrap">
+                      <th className="px-3 py-3 font-semibold text-right whitespace-nowrap">
                         Available Stock
                       </th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100">
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                     {loadingBalance ? (
                       <tr>
                         <td
                           colSpan={9}
-                          className="px-4 py-10 text-center text-slate-500"
+                          className="px-4 py-12 text-center text-slate-500 dark:text-slate-400"
                         >
                           Loading order balance...
                         </td>
@@ -480,7 +627,7 @@ export default function Dashboard() {
                       <tr>
                         <td
                           colSpan={9}
-                          className="px-4 py-10 text-center text-slate-500"
+                          className="px-4 py-12 text-center text-slate-500 dark:text-slate-400"
                         >
                           No matching tyre records found.
                         </td>
@@ -489,33 +636,33 @@ export default function Dashboard() {
                       tyres.map((t) => (
                         <tr
                           key={`${t.rowNum}-${t.pid2}`}
-                          className="hover:bg-slate-50/80"
+                          className="hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors"
                         >
-                          <td className="px-3 py-2 font-mono font-medium text-slate-900 whitespace-nowrap">
+                          <td className="px-3 py-2.5 font-mono font-semibold text-slate-900 dark:text-white whitespace-nowrap">
                             {t.pid2 || "-"}
                           </td>
-                          <td className="px-3 py-2 text-slate-800">
+                          <td className="px-3 py-2.5 text-slate-800 dark:text-slate-200">
                             {t.tyreName}
                           </td>
-                          <td className="px-3 py-2 text-right tabular-nums">
+                          <td className="px-3 py-2.5 text-right tabular-nums text-slate-700 dark:text-slate-300">
                             {fmtNum(t.totalProdBalance)}
                           </td>
-                          <td className="px-3 py-2 text-right tabular-nums">
+                          <td className="px-3 py-2.5 text-right tabular-nums text-slate-700 dark:text-slate-300">
                             {fmtNum(t.thisMonthProdBalance)}
                           </td>
-                          <td className="px-3 py-2 text-right tabular-nums">
+                          <td className="px-3 py-2.5 text-right tabular-nums text-slate-600 dark:text-slate-400">
                             {fmtNum(t.left)}
                           </td>
-                          <td className="px-3 py-2 text-right tabular-nums">
+                          <td className="px-3 py-2.5 text-right tabular-nums text-slate-600 dark:text-slate-400">
                             {fmtNum(t.right)}
                           </td>
-                          <td className="px-3 py-2 text-right tabular-nums font-medium">
+                          <td className="px-3 py-2.5 text-right tabular-nums font-medium text-slate-800 dark:text-slate-200">
                             {fmtNum(t.totalReqPcs)}
                           </td>
-                          <td className="px-3 py-2 text-right tabular-nums font-semibold text-blue-700">
+                          <td className="px-3 py-2.5 text-right tabular-nums font-semibold text-blue-600 dark:text-sky-400">
                             {fmtNum(t.thisMonthReqPcs)}
                           </td>
-                          <td className="px-3 py-2 text-right tabular-nums font-semibold text-emerald-700">
+                          <td className="px-3 py-2.5 text-right tabular-nums font-semibold text-emerald-600 dark:text-emerald-400">
                             {fmtNum(t.availableStock)}
                           </td>
                         </tr>
@@ -526,17 +673,23 @@ export default function Dashboard() {
               </div>
 
               {/* Pagination */}
-              <div className="flex items-center justify-between border-t border-slate-200 bg-slate-50 px-4 py-2.5 text-xs text-slate-600">
+              <div className="flex items-center justify-between border-t border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/80 px-4 py-2.5 text-xs text-slate-600 dark:text-slate-400">
                 <span>
-                  Page <strong>{balancePage}</strong> of{" "}
-                  <strong>{balanceTotalPages}</strong>
+                  Page{" "}
+                  <strong className="text-slate-900 dark:text-white">
+                    {balancePage}
+                  </strong>{" "}
+                  of{" "}
+                  <strong className="text-slate-900 dark:text-white">
+                    {balanceTotalPages}
+                  </strong>
                 </span>
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
                     disabled={balancePage <= 1}
                     onClick={() => setBalancePage((p) => Math.max(1, p - 1))}
-                    className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-40 cursor-pointer"
                   >
                     <ChevronLeft className="h-3.5 w-3.5" />
                     Prev
@@ -547,7 +700,7 @@ export default function Dashboard() {
                     onClick={() =>
                       setBalancePage((p) => Math.min(balanceTotalPages, p + 1))
                     }
-                    className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-40 cursor-pointer"
                   >
                     Next
                     <ChevronRight className="h-3.5 w-3.5" />
@@ -560,297 +713,369 @@ export default function Dashboard() {
 
         {/* TAB 2: ORDER NAMES (LIVE MONTH) */}
         {activeTab === "orders" && (
-          <section className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-            {/* Left List: Order Names */}
-            <div className="lg:col-span-4 xl:col-span-4 flex flex-col rounded-xl border border-slate-200 bg-white overflow-hidden h-[calc(100vh-210px)] min-h-[500px]">
-              <div className="border-b border-slate-200 p-3 space-y-2 bg-slate-50/70">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-600">
-                    Live Month Orders ({filteredOrders.length})
-                  </h2>
-                  {meta?.liveMonth && (
-                    <span className="text-[11px] font-medium text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full">
-                      Month: {meta.liveMonth}
-                    </span>
-                  )}
-                </div>
-                <div className="relative">
-                  <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
-                  <input
-                    type="text"
-                    value={orderSearch}
-                    onChange={(e) => setOrderSearch(e.target.value)}
-                    placeholder="Filter order name or order no..."
-                    className="w-full rounded-lg border border-slate-300 bg-white pl-8 pr-3 py-1.5 text-xs focus:border-slate-500 focus:outline-none"
-                  />
-                </div>
+          <section className="space-y-4">
+            {ordersError && (
+              <div className="flex items-center justify-between gap-3 rounded-2xl border border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-950/40 px-4 py-3 text-xs text-red-800 dark:text-red-200">
+                <span>{ordersError}</span>
+                <button
+                  type="button"
+                  onClick={fetchOrders}
+                  className="inline-flex items-center gap-1 rounded-lg bg-red-700 px-3 py-1.5 font-semibold text-white hover:bg-red-600 cursor-pointer"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  Retry
+                </button>
               </div>
+            )}
 
-              <div className="flex-1 overflow-y-auto divide-y divide-slate-100">
-                {loadingOrders ? (
-                  <div className="p-6 text-center text-xs text-slate-500">
-                    Loading live orders...
-                  </div>
-                ) : filteredOrders.length === 0 ? (
-                  <div className="p-6 text-center text-xs text-slate-500">
-                    No live orders found.
-                  </div>
-                ) : (
-                  filteredOrders.map((o) => {
-                    const isSelected =
-                      selectedOrder?.colLetter === o.colLetter;
-                    return (
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+              {/* Left List: Work Order Names */}
+              <div className="lg:col-span-4 xl:col-span-4 flex flex-col rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden h-[calc(100vh-250px)] min-h-[520px] shadow-sm">
+                <div className="border-b border-slate-200 dark:border-slate-800 p-3.5 space-y-2.5 bg-slate-50/70 dark:bg-slate-900/90">
+                  <div className="flex items-center justify-between">
+                    <h2 className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                      Work Order Names ({filteredOrders.length})
+                    </h2>
+                    <div className="flex items-center gap-1.5">
+                      {meta?.liveMonth && (
+                        <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/70 px-2 py-0.5 rounded-full border border-emerald-200 dark:border-emerald-800/60">
+                          Month: {meta.liveMonth}
+                        </span>
+                      )}
                       <button
-                        key={o.colLetter}
                         type="button"
-                        onClick={() => {
-                          setSelectedOrderCol(o.colLetter);
-                          setItemSearch("");
-                        }}
-                        className={`w-full text-left px-3.5 py-3 transition-colors cursor-pointer ${
-                          isSelected
-                            ? "bg-slate-900 text-white"
-                            : "hover:bg-slate-50 text-slate-900"
-                        }`}
+                        onClick={fetchOrders}
+                        title="Refresh orders"
+                        className="rounded-lg p-1 text-slate-500 hover:bg-slate-200 dark:hover:bg-slate-800 cursor-pointer"
                       >
-                        <div className="flex items-start justify-between gap-2">
-                          <span className="text-xs font-semibold leading-snug">
-                            {o.orderName}
-                          </span>
-                          <span
-                            className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-mono ${
-                              isSelected
-                                ? "bg-slate-700 text-slate-200"
-                                : "bg-slate-100 text-slate-600"
-                            }`}
-                          >
-                            Col {o.colLetter}
-                          </span>
-                        </div>
-                        <div
-                          className={`mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] ${
-                            isSelected ? "text-slate-300" : "text-slate-500"
+                        <RefreshCw
+                          className={`h-3.5 w-3.5 ${
+                            loadingOrders ? "animate-spin" : ""
+                          }`}
+                        />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="relative">
+                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
+                    <input
+                      type="text"
+                      value={orderSearch}
+                      onChange={(e) => setOrderSearch(e.target.value)}
+                      placeholder="Filter Work Order Name or WO NO..."
+                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 pl-8 pr-3 py-1.5 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex-1 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
+                  {loadingOrders ? (
+                    <div className="p-8 text-center text-xs text-slate-500 dark:text-slate-400">
+                      Loading live Work Orders...
+                    </div>
+                  ) : filteredOrders.length === 0 ? (
+                    <div className="p-8 text-center text-xs text-slate-500 dark:text-slate-400 space-y-2">
+                      <p>No live Work Orders found.</p>
+                      <button
+                        type="button"
+                        onClick={fetchOrders}
+                        className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1.5 text-white font-medium hover:bg-indigo-500 cursor-pointer"
+                      >
+                        <RotateCcw className="h-3 w-3" />
+                        Reload Orders
+                      </button>
+                    </div>
+                  ) : (
+                    filteredOrders.map((o) => {
+                      const isSelected =
+                        selectedOrder?.colLetter === o.colLetter;
+                      const pct =
+                        o.orderQty > 0
+                          ? Math.min(
+                              100,
+                              Math.round(((o.fgsTotal || 0) / o.orderQty) * 100)
+                            )
+                          : 0;
+                      return (
+                        <button
+                          key={o.colLetter}
+                          type="button"
+                          onClick={() => {
+                            setSelectedOrderCol(o.colLetter);
+                            setItemSearch("");
+                          }}
+                          className={`w-full text-left px-3.5 py-3 transition-colors cursor-pointer ${
+                            isSelected
+                              ? "bg-gradient-to-r from-indigo-600 to-blue-600 text-white"
+                              : "hover:bg-slate-50 dark:hover:bg-slate-800/60 text-slate-900 dark:text-slate-100"
                           }`}
                         >
-                          <span>
-                            Order No:{" "}
-                            <strong
-                              className={
-                                isSelected ? "text-white" : "text-slate-700"
-                              }
-                            >
-                              {o.orderNo || "-"}
-                            </strong>
-                          </span>
-                          <span>
-                            Req Qty:{" "}
-                            <strong
-                              className={
-                                isSelected ? "text-white" : "text-slate-700"
-                              }
-                            >
-                              {fmtNum(o.orderQty)}
-                            </strong>
-                          </span>
-                          <span>
-                            Values:{" "}
-                            <strong
-                              className={
-                                isSelected ? "text-emerald-300" : "text-emerald-700"
-                              }
-                            >
-                              {o.itemCount} items
-                            </strong>
-                          </span>
-                          <span>
-                            FGS:{" "}
-                            <strong
-                              className={
-                                isSelected ? "text-sky-300" : "text-sky-700"
-                              }
-                            >
-                              {fmtNum(o.fgsTotal || 0)} / {fmtNum(o.orderQty)}
-                            </strong>
-                          </span>
-                        </div>
-                      </button>
-                    );
-                  })
-                )}
-              </div>
-            </div>
-
-            {/* Right Panel: Selected Order Details */}
-            <div className="lg:col-span-8 xl:col-span-8 flex flex-col rounded-xl border border-slate-200 bg-white overflow-hidden h-[calc(100vh-210px)] min-h-[500px]">
-              {!selectedOrder ? (
-                <div className="flex-1 flex items-center justify-center p-8 text-sm text-slate-500">
-                  Select an Order Name on the left to view its tyre items.
-                </div>
-              ) : (
-                <>
-                  {/* Order Summary Header */}
-                  <div className="border-b border-slate-200 bg-slate-50/70 p-4">
-                    <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                      <div>
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="rounded bg-slate-900 px-2 py-0.5 text-[11px] font-mono text-white">
-                            Col {selectedOrder.colLetter}
-                          </span>
-                          <span className="rounded bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">
-                            {selectedOrder.month}
-                          </span>
-                          {selectedOrder.orderNo && (
-                            <span className="rounded bg-slate-200 px-2 py-0.5 text-[11px] font-medium text-slate-700">
-                              Order No: {selectedOrder.orderNo}
+                          <div className="flex items-start justify-between gap-2">
+                            <span className="text-xs font-bold leading-snug">
+                              {o.orderName}
                             </span>
-                          )}
-                        </div>
-                        <h3 className="mt-2 text-base font-bold text-slate-900">
-                          {selectedOrder.orderName}
-                        </h3>
-                      </div>
+                            <span
+                              className={`shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-mono ${
+                                isSelected
+                                  ? "bg-white/20 text-white"
+                                  : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300"
+                              }`}
+                            >
+                              Col {o.colLetter}
+                            </span>
+                          </div>
+                          <div
+                            className={`mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] ${
+                              isSelected
+                                ? "text-indigo-100"
+                                : "text-slate-500 dark:text-slate-400"
+                            }`}
+                          >
+                            <span>
+                              WO NO:{" "}
+                              <strong
+                                className={
+                                  isSelected
+                                    ? "text-white"
+                                    : "text-slate-700 dark:text-slate-200"
+                                }
+                              >
+                                {o.orderNo || "-"}
+                              </strong>
+                            </span>
+                            <span>
+                              Total Qty:{" "}
+                              <strong
+                                className={
+                                  isSelected
+                                    ? "text-white"
+                                    : "text-slate-700 dark:text-slate-200"
+                                }
+                              >
+                                {fmtNum(o.orderQty)}
+                              </strong>
+                            </span>
+                            <span>
+                              SKUs:{" "}
+                              <strong
+                                className={
+                                  isSelected
+                                    ? "text-emerald-200"
+                                    : "text-emerald-600 dark:text-emerald-400"
+                                }
+                              >
+                                {o.itemCount}
+                              </strong>
+                            </span>
+                            <span>
+                              FGS:{" "}
+                              <strong
+                                className={
+                                  isSelected
+                                    ? "text-white"
+                                    : "text-indigo-600 dark:text-sky-400"
+                                }
+                              >
+                                {fmtNum(o.fgsTotal || 0)}
+                              </strong>
+                            </span>
+                          </div>
+                          {/* Progress Bar */}
+                          <div
+                            className={`mt-2 h-1.5 w-full rounded-full overflow-hidden ${
+                              isSelected
+                                ? "bg-white/20"
+                                : "bg-slate-200 dark:bg-slate-800"
+                            }`}
+                          >
+                            <div
+                              className={`h-full rounded-full transition-all ${
+                                isSelected ? "bg-emerald-300" : "bg-emerald-500"
+                              }`}
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
 
-                      <div className="flex shrink-0 items-center gap-3">
-                        <div className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-right">
-                          <div className="text-[10px] uppercase text-slate-500 font-medium">
-                            Header Qty (R2)
-                          </div>
-                          <div className="text-sm font-bold text-slate-900 tabular-nums">
-                            {fmtNum(selectedOrder.orderQty)}
-                          </div>
-                        </div>
-                        <div className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-right">
-                          <div className="text-[10px] uppercase text-slate-500 font-medium">
-                            Tyre Values
-                          </div>
-                          <div className="text-sm font-bold text-blue-700 tabular-nums">
-                            {selectedOrder.itemCount} rows ({fmtNum(selectedOrder.totalItemQty)} pcs)
-                          </div>
-                        </div>
-                        <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-right">
-                          <div className="text-[10px] uppercase text-emerald-700 font-medium">
-                            FGS Stock
-                          </div>
-                          <div className="text-sm font-bold text-emerald-800 tabular-nums">
-                            {fmtNum(selectedOrder.fgsTotal || 0)} / {fmtNum(selectedOrder.orderQty)}
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="mt-3 relative max-w-sm">
-                      <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
-                      <input
-                        type="text"
-                        value={itemSearch}
-                        onChange={(e) => setItemSearch(e.target.value)}
-                        placeholder="Search PID2 or Tyre name inside this order..."
-                        className="w-full rounded-lg border border-slate-300 bg-white pl-8 pr-3 py-1.5 text-xs focus:border-slate-500 focus:outline-none"
-                      />
-                    </div>
+              {/* Right Panel: Selected Work Order Details */}
+              <div className="lg:col-span-8 xl:col-span-8 flex flex-col rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden h-[calc(100vh-250px)] min-h-[520px] shadow-sm">
+                {!selectedOrder ? (
+                  <div className="flex-1 flex items-center justify-center p-8 text-sm text-slate-500 dark:text-slate-400">
+                    Select a Work Order Name on the left to view its tyre items.
                   </div>
+                ) : (
+                  <>
+                    {/* Order Summary Header */}
+                    <div className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/90 p-4">
+                      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                        <div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="rounded-md bg-slate-900 dark:bg-indigo-600 px-2 py-0.5 text-[11px] font-mono text-white">
+                              Col {selectedOrder.colLetter}
+                            </span>
+                            <span className="rounded-md bg-emerald-100 dark:bg-emerald-950/70 px-2 py-0.5 text-[11px] font-semibold text-emerald-800 dark:text-emerald-300">
+                              Month: {selectedOrder.month}
+                            </span>
+                            {selectedOrder.orderNo && (
+                              <span className="rounded-md bg-slate-200 dark:bg-slate-800 px-2 py-0.5 text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                                WO NO: {selectedOrder.orderNo}
+                              </span>
+                            )}
+                          </div>
+                          <h3 className="mt-2 text-base font-bold text-slate-900 dark:text-white">
+                            {selectedOrder.orderName}
+                          </h3>
+                        </div>
 
-                  {/* Filtered Non-Zero Items Table */}
-                  <div className="flex-1 overflow-auto">
-                    <table className="w-full text-left text-xs">
-                      <thead className="bg-slate-100 text-slate-700 uppercase tracking-wider border-b border-slate-200 sticky top-0">
-                        <tr>
-                          <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
-                            PID2
-                          </th>
-                          <th className="px-3 py-2.5 font-semibold min-w-[240px]">
-                            Tyre name
-                          </th>
-                          <th className="px-3 py-2.5 font-semibold text-right whitespace-nowrap bg-blue-50 text-blue-900">
-                            Order Qty
-                          </th>
-                          <th className="px-3 py-2.5 font-semibold text-right whitespace-nowrap bg-emerald-50 text-emerald-900">
-                            FGS
-                          </th>
-                          <th className="px-3 py-2.5 font-semibold text-right whitespace-nowrap">
-                            Balance
-                          </th>
-                          <th className="px-3 py-2.5 font-semibold text-right whitespace-nowrap">
-                            Available Stock
-                          </th>
-                          <th className="px-3 py-2.5 font-semibold text-right whitespace-nowrap">
-                            This Month Prod. Bal
-                          </th>
-                          <th className="px-3 py-2.5 font-semibold text-right whitespace-nowrap">
-                            Total Prod. Bal
-                          </th>
-                          <th className="px-3 py-2.5 font-semibold text-right whitespace-nowrap">
-                            LEFT
-                          </th>
-                          <th className="px-3 py-2.5 font-semibold text-right whitespace-nowrap">
-                            RIGHT
-                          </th>
-                          <th className="px-3 py-2.5 font-semibold text-right whitespace-nowrap">
-                            This Month Req.
-                          </th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100">
-                        {filteredOrderItems.length === 0 ? (
+                        <div className="flex shrink-0 flex-wrap items-center gap-2.5">
+                          <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-1.5 text-right">
+                            <div className="text-[10px] uppercase text-slate-500 dark:text-slate-400 font-medium">
+                              Total Qty (R2)
+                            </div>
+                            <div className="text-sm font-bold text-slate-900 dark:text-white tabular-nums">
+                              {fmtNum(selectedOrder.orderQty)}
+                            </div>
+                          </div>
+                          <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-1.5 text-right">
+                            <div className="text-[10px] uppercase text-slate-500 dark:text-slate-400 font-medium">
+                              Tyre Items
+                            </div>
+                            <div className="text-sm font-bold text-blue-600 dark:text-sky-400 tabular-nums">
+                              {selectedOrder.itemCount} rows (
+                              {fmtNum(selectedOrder.totalItemQty)} pcs)
+                            </div>
+                          </div>
+                          <div className="rounded-xl border border-emerald-200 dark:border-emerald-800/60 bg-emerald-50 dark:bg-emerald-950/40 px-3 py-1.5 text-right">
+                            <div className="text-[10px] uppercase text-emerald-700 dark:text-emerald-400 font-medium">
+                              FGS Stock
+                            </div>
+                            <div className="text-sm font-bold text-emerald-800 dark:text-emerald-300 tabular-nums">
+                              {fmtNum(selectedOrder.fgsTotal || 0)} /{" "}
+                              {fmtNum(selectedOrder.orderQty)}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="mt-3 relative max-w-sm">
+                        <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
+                        <input
+                          type="text"
+                          value={itemSearch}
+                          onChange={(e) => setItemSearch(e.target.value)}
+                          placeholder="Search PID2 or Tyre name inside this order..."
+                          className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 pl-8 pr-3 py-1.5 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Filtered Non-Zero Items Table */}
+                    <div className="flex-1 overflow-auto">
+                      <table className="w-full text-left text-xs">
+                        <thead className="bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 uppercase tracking-wider border-b border-slate-200 dark:border-slate-700 sticky top-0">
                           <tr>
-                            <td
-                              colSpan={11}
-                              className="px-4 py-10 text-center text-slate-500"
-                            >
-                              No tyre items with values for this filter.
-                            </td>
+                            <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
+                              PID2
+                            </th>
+                            <th className="px-3 py-2.5 font-semibold min-w-[240px]">
+                              Tyre name
+                            </th>
+                            <th className="px-3 py-2.5 font-semibold text-right whitespace-nowrap bg-blue-50 dark:bg-blue-950/60 text-blue-900 dark:text-sky-300">
+                              Order Qty
+                            </th>
+                            <th className="px-3 py-2.5 font-semibold text-right whitespace-nowrap bg-emerald-50 dark:bg-emerald-950/60 text-emerald-900 dark:text-emerald-300">
+                              FGS
+                            </th>
+                            <th className="px-3 py-2.5 font-semibold text-right whitespace-nowrap">
+                              Balance
+                            </th>
+                            <th className="px-3 py-2.5 font-semibold text-right whitespace-nowrap">
+                              Available Stock
+                            </th>
+                            <th className="px-3 py-2.5 font-semibold text-right whitespace-nowrap">
+                              This Month Prod. Bal
+                            </th>
+                            <th className="px-3 py-2.5 font-semibold text-right whitespace-nowrap">
+                              Total Prod. Bal
+                            </th>
+                            <th className="px-3 py-2.5 font-semibold text-right whitespace-nowrap">
+                              LEFT
+                            </th>
+                            <th className="px-3 py-2.5 font-semibold text-right whitespace-nowrap">
+                              RIGHT
+                            </th>
+                            <th className="px-3 py-2.5 font-semibold text-right whitespace-nowrap">
+                              This Month Req.
+                            </th>
                           </tr>
-                        ) : (
-                          filteredOrderItems.map((item) => {
-                            const fgs = item.fgsCount || 0;
-                            const rem = Math.max(0, item.qty - fgs);
-                            return (
-                            <tr
-                              key={`${selectedOrder.colLetter}-${item.rowNum}`}
-                              className="hover:bg-slate-50"
-                            >
-                              <td className="px-3 py-2 font-mono font-medium text-slate-900 whitespace-nowrap">
-                                {item.pid2 || "-"}
-                              </td>
-                              <td className="px-3 py-2 text-slate-800">
-                                {item.tyreName}
-                              </td>
-                              <td className="px-3 py-2 text-right tabular-nums font-bold text-blue-700 bg-blue-50/40">
-                                {fmtNum(item.qty)}
-                              </td>
-                              <td className="px-3 py-2 text-right tabular-nums font-bold text-emerald-700 bg-emerald-50/40">
-                                {fmtNum(fgs)}
-                              </td>
-                              <td className="px-3 py-2 text-right tabular-nums text-slate-600">
-                                {fmtNum(rem)}
-                              </td>
-                              <td className="px-3 py-2 text-right tabular-nums font-semibold text-emerald-700">
-                                {fmtNum(item.availableStock)}
-                              </td>
-                              <td className="px-3 py-2 text-right tabular-nums">
-                                {fmtNum(item.thisMonthProdBalance)}
-                              </td>
-                              <td className="px-3 py-2 text-right tabular-nums">
-                                {fmtNum(item.totalProdBalance)}
-                              </td>
-                              <td className="px-3 py-2 text-right tabular-nums">
-                                {fmtNum(item.left)}
-                              </td>
-                              <td className="px-3 py-2 text-right tabular-nums">
-                                {fmtNum(item.right)}
-                              </td>
-                              <td className="px-3 py-2 text-right tabular-nums">
-                                {fmtNum(item.thisMonthReqPcs)}
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                          {filteredOrderItems.length === 0 ? (
+                            <tr>
+                              <td
+                                colSpan={11}
+                                className="px-4 py-10 text-center text-slate-500 dark:text-slate-400"
+                              >
+                                No tyre items with values for this filter.
                               </td>
                             </tr>
-                            );
-                          })
-                        )}
-                      </tbody>
-                    </table>
-                  </div>
-                </>
-              )}
+                          ) : (
+                            filteredOrderItems.map((item) => {
+                              const fgs = item.fgsCount || 0;
+                              const rem = Math.max(0, item.qty - fgs);
+                              return (
+                                <tr
+                                  key={`${selectedOrder.colLetter}-${item.rowNum}`}
+                                  className="hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors"
+                                >
+                                  <td className="px-3 py-2 font-mono font-semibold text-slate-900 dark:text-white whitespace-nowrap">
+                                    {item.pid2 || "-"}
+                                  </td>
+                                  <td className="px-3 py-2 text-slate-800 dark:text-slate-200">
+                                    {item.tyreName}
+                                  </td>
+                                  <td className="px-3 py-2 text-right tabular-nums font-bold text-blue-600 dark:text-sky-400 bg-blue-50/40 dark:bg-blue-950/20">
+                                    {fmtNum(item.qty)}
+                                  </td>
+                                  <td className="px-3 py-2 text-right tabular-nums font-bold text-emerald-700 dark:text-emerald-400 bg-emerald-50/40 dark:bg-emerald-950/20">
+                                    {fmtNum(fgs)}
+                                  </td>
+                                  <td className="px-3 py-2 text-right tabular-nums text-slate-600 dark:text-slate-400">
+                                    {fmtNum(rem)}
+                                  </td>
+                                  <td className="px-3 py-2 text-right tabular-nums font-semibold text-emerald-600 dark:text-emerald-400">
+                                    {fmtNum(item.availableStock)}
+                                  </td>
+                                  <td className="px-3 py-2 text-right tabular-nums text-slate-700 dark:text-slate-300">
+                                    {fmtNum(item.thisMonthProdBalance)}
+                                  </td>
+                                  <td className="px-3 py-2 text-right tabular-nums text-slate-700 dark:text-slate-300">
+                                    {fmtNum(item.totalProdBalance)}
+                                  </td>
+                                  <td className="px-3 py-2 text-right tabular-nums text-slate-600 dark:text-slate-400">
+                                    {fmtNum(item.left)}
+                                  </td>
+                                  <td className="px-3 py-2 text-right tabular-nums text-slate-600 dark:text-slate-400">
+                                    {fmtNum(item.right)}
+                                  </td>
+                                  <td className="px-3 py-2 text-right tabular-nums text-slate-700 dark:text-slate-300">
+                                    {fmtNum(item.thisMonthReqPcs)}
+                                  </td>
+                                </tr>
+                              );
+                            })
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </>
+                )}
+              </div>
             </div>
           </section>
         )}
