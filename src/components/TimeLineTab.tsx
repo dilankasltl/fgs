@@ -354,7 +354,7 @@ export default function TimeLineTab() {
 
           <div className="print-reset rounded-2xl border border-amber-200/80 dark:border-amber-900/50 bg-amber-50/70 dark:bg-amber-950/30 p-4 shadow-sm">
             <p className="text-xs font-medium text-amber-700 dark:text-amber-400">
-              Total Shortage (Adu Balance)
+              Total Balance
             </p>
             <p className="mt-1 text-2xl font-bold text-amber-800 dark:text-amber-300 tabular-nums">
               {fmtNum(data.overallOrderStats.totalBalanceQty)} pcs
@@ -773,7 +773,7 @@ export default function TimeLineTab() {
             <div className="flex items-center gap-2">
               <AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400" />
               <h3 className="text-xs font-bold uppercase tracking-wider text-amber-900 dark:text-amber-200">
-                Shortage Summary (Adu Ewa — Remaining Order Balance:{" "}
+                Remaining Order Balance Summary (Bal:{" "}
                 {fmtNum(data.overallOrderStats.totalBalanceQty)} pcs across{" "}
                 {data.shortages.length} Orders)
               </h3>
@@ -833,7 +833,7 @@ export default function TimeLineTab() {
                             FGS: <strong>{fmtNum(ord.fgsTotal)}</strong>
                           </span>
                           <span className="rounded-full bg-amber-100 dark:bg-amber-950/70 px-2.5 py-0.5 font-bold text-amber-800 dark:text-amber-300">
-                            Adu (Bal): {fmtNum(ord.balance)}
+                            Bal: {fmtNum(ord.balance)}
                           </span>
                         </div>
                       </button>
@@ -852,7 +852,7 @@ export default function TimeLineTab() {
                                   </th>
                                   <th className="px-3 py-2 text-right">FGS</th>
                                   <th className="px-3 py-2 text-right bg-amber-50 dark:bg-amber-950/60 text-amber-900 dark:text-amber-300">
-                                    Adu (Balance)
+                                    Bal
                                   </th>
                                   <th className="px-3 py-2 text-right">
                                     Avail. Stock
