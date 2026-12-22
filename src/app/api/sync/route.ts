@@ -41,7 +41,7 @@ export async function POST(req: NextRequest) {
 
     const arrayBuffer = await response.arrayBuffer();
     const buffer = Buffer.from(arrayBuffer);
-    const parsed = parseOrderBalanceBuffer(buffer, rawUrl);
+    const parsed = await parseOrderBalanceBuffer(buffer, rawUrl);
 
     const db = await getDb();
     const tyresCol = db.collection("tyres");

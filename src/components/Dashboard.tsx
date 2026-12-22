@@ -116,6 +116,13 @@ export default function Dashboard() {
         setBalanceTotalPages(data.totalPages || 1);
       } catch (err) {
         console.error(err);
+        setSyncStatus({
+          type: "error",
+          message:
+            err instanceof Error
+              ? err.message
+              : "Failed to load data from server.",
+        });
       } finally {
         setLoadingBalance(false);
       }
