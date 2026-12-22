@@ -19,8 +19,10 @@ import {
   Boxes,
   RotateCcw,
   LogOut,
+  Clock,
 } from "lucide-react";
 import FgsTab from "@/components/FgsTab";
+import TimeLineTab from "@/components/TimeLineTab";
 import OutTab from "@/components/OutTab";
 
 interface SyncMeta {
@@ -92,7 +94,7 @@ function renderStatusCell(val: string | number | undefined | null) {
 export default function Dashboard() {
   const [theme, setTheme] = useState<"light" | "dark">("dark");
   const [activeTab, setActiveTab] = useState<
-    "balance" | "orders" | "fgs" | "out"
+    "balance" | "orders" | "fgs" | "timeline" | "out"
   >("balance");
   const [meta, setMeta] = useState<SyncMeta | null>(null);
 
@@ -326,7 +328,7 @@ export default function Dashboard() {
   return (
     <div className="min-h-screen bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors">
       {/* Top Bar */}
-      <header className="sticky top-0 z-30 border-b border-slate-200/80 dark:border-slate-800 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md">
+      <header className="no-print sticky top-0 z-30 border-b border-slate-200/80 dark:border-slate-800 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md">
         <div className="mx-auto max-w-[1600px] px-4 py-3.5 sm:px-6">
           <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
             <div className="flex flex-wrap items-center gap-3">
@@ -510,6 +512,19 @@ export default function Dashboard() {
 
             <button
               type="button"
+              onClick={() => setActiveTab("timeline")}
+              className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition-all cursor-pointer ${
+                activeTab === "timeline"
+                  ? "bg-gradient-to-r from-violet-600 to-indigo-600 text-white shadow-sm"
+                  : "text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white"
+              }`}
+            >
+              <Clock className="h-4 w-4" />
+              TIME LINE
+            </button>
+
+            <button
+              type="button"
               onClick={() => setActiveTab("out")}
               className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition-all cursor-pointer ${
                 activeTab === "out"
@@ -543,7 +558,7 @@ export default function Dashboard() {
       <main className="mx-auto max-w-[1600px] px-4 py-5 sm:px-6 space-y-5">
         {/* Top KPI Cards */}
         {meta && (
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <div className="no-print grid grid-cols-2 gap-3 lg:grid-cols-4">
             <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-sm flex items-center justify-between">
               <div>
                 <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
@@ -589,16 +604,13 @@ export default function Dashboard() {
             <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-sm flex items-center justify-between">
               <div>
                 <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                  FGS / OUT Qty
+                  FGS QTY
                 </p>
-                <p className="mt-1 text-2xl font-bold text-slate-900 dark:text-white tabular-nums">
-                  {fmtNum(totalAllocatedFgs)}{" "}
-                  <span className="text-sm font-semibold text-orange-600 dark:text-orange-400">
-                    / {fmtNum(outTotals.totalOutQty)} OUT
-                  </span>
+                <p className="mt-1 text-2xl font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
+                  {fmtNum(totalAllocatedFgs)}
                 </p>
               </div>
-              <div className="h-10 w-10 rounded-xl bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 flex items-center justify-center">
+              <div className="h-10 w-10 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
                 <Barcode className="h-5 w-5" />
               </div>
             </div>
@@ -1196,7 +1208,10 @@ export default function Dashboard() {
           />
         )}
 
-        {/* TAB 4: OUT SCANNING */}
+        {/* TAB 4: TIME LINE */}
+        {activeTab === "timeline" && <TimeLineTab />}
+
+        {/* TAB 5: OUT SCANNING */}
         {activeTab === "out" && <OutTab onOutChanged={fetchOutBadge} />}
       </main>
     </div>
