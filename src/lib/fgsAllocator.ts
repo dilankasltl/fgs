@@ -12,6 +12,7 @@ export interface FgsScanRecord {
   matchedOrderNo: string;
   matchedOrderName: string;
   status: FgsScanStatus;
+  fromOutInvert?: boolean;
   scannedAt: string;
 }
 

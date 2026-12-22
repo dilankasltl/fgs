@@ -18,6 +18,7 @@ export interface ScanOutcome {
   pid2: string;
   tyreName: string;
   result: "allocated" | "excess" | "duplicate" | "unknown_pid";
+  fromOutInvert?: boolean;
   matchedOrderCol: string | null;
   matchedOrderNo: string;
   matchedOrderName: string;
@@ -112,6 +113,7 @@ export async function POST(req: NextRequest) {
 
     const db = await getDb();
     const scansCol = db.collection("fgs_scans");
+    const outCol = db.collection("out_scans");
     const tyresCol = db.collection("tyres");
     const ordersCol = db.collection("orders");
 
@@ -122,31 +124,42 @@ export async function POST(req: NextRequest) {
     }));
     const uniquePids = Array.from(new Set(extracted.map((e) => e.pid2)));
 
-    const [existingDocs, matchingTyres, orders, existingAllocatedScans] =
-      await Promise.all([
-        scansCol
-          .find({ barcode: { $in: barcodes } }, { projection: { barcode: 1 } })
-          .toArray(),
-        tyresCol
-          .find(
-            { pid2: { $in: uniquePids } },
-            { projection: { _id: 0, pid2: 1, tyreName: 1 } }
-          )
-          .toArray(),
-        ordersCol
-          .find({}, { projection: { _id: 0 } })
-          .sort({ colIndex: 1 })
-          .toArray(),
-        scansCol
-          .find(
-            { matchedOrderCol: { $ne: null }, pid2: { $in: uniquePids } },
-            { projection: { matchedOrderCol: 1, pid2: 1 } }
-          )
-          .toArray(),
-      ]);
+    const [
+      existingDocs,
+      existingOutDocs,
+      matchingTyres,
+      orders,
+      existingAllocatedScans,
+    ] = await Promise.all([
+      scansCol
+        .find({ barcode: { $in: barcodes } }, { projection: { barcode: 1 } })
+        .toArray(),
+      outCol
+        .find({ barcode: { $in: barcodes } }, { projection: { barcode: 1 } })
+        .toArray(),
+      tyresCol
+        .find(
+          { pid2: { $in: uniquePids } },
+          { projection: { _id: 0, pid2: 1, tyreName: 1 } }
+        )
+        .toArray(),
+      ordersCol
+        .find({}, { projection: { _id: 0 } })
+        .sort({ colIndex: 1 })
+        .toArray(),
+      scansCol
+        .find(
+          { matchedOrderCol: { $ne: null }, pid2: { $in: uniquePids } },
+          { projection: { matchedOrderCol: 1, pid2: 1 } }
+        )
+        .toArray(),
+    ]);
 
     const existingBarcodeSet = new Set(
       existingDocs.map((d) => String(d.barcode).toUpperCase())
+    );
+    const existingOutSet = new Set(
+      existingOutDocs.map((d) => String(d.barcode).toUpperCase())
     );
 
     const tyreMap = new Map<string, TyreBalanceRow>();
@@ -169,6 +182,7 @@ export async function POST(req: NextRequest) {
     }
 
     const docsToInsert: FgsScanRecord[] = [];
+    const invertedOutBarcodes: string[] = [];
     const outcomes: ScanOutcome[] = [];
     const now = new Date().toISOString();
 
@@ -203,6 +217,7 @@ export async function POST(req: NextRequest) {
       }
 
       const assigned = assignSlotForPid(slotMap, item.pid2);
+      const isOutInvert = existingOutSet.has(item.barcode);
       const doc: FgsScanRecord = {
         barcode: item.barcode,
         pid2: tyre.pid2,
@@ -211,28 +226,42 @@ export async function POST(req: NextRequest) {
         matchedOrderNo: assigned.matchedOrderNo,
         matchedOrderName: assigned.matchedOrderName,
         status: assigned.status,
+        fromOutInvert: isOutInvert,
         scannedAt: now,
       };
       docsToInsert.push(doc);
       existingBarcodeSet.add(item.barcode);
+
+      if (isOutInvert) {
+        invertedOutBarcodes.push(item.barcode);
+      }
+
+      const baseMsg =
+        assigned.status === "allocated"
+          ? `Matched to ${assigned.matchedOrderName}`
+          : "No open live-month order balance left for this PID2 (saved as Excess FGS).";
 
       outcomes.push({
         barcode: doc.barcode,
         pid2: doc.pid2,
         tyreName: doc.tyreName,
         result: assigned.status,
+        fromOutInvert: isOutInvert,
         matchedOrderCol: assigned.matchedOrderCol,
         matchedOrderNo: assigned.matchedOrderNo,
         matchedOrderName: assigned.matchedOrderName,
-        message:
-          assigned.status === "allocated"
-            ? `Matched to ${assigned.matchedOrderName} (Col ${assigned.matchedOrderCol})`
-            : "No open live-month order balance left for this PID2 (saved as Excess FGS).",
+        message: isOutInvert ? `FGS INVERT — ${baseMsg}` : baseMsg,
       });
     }
 
     if (docsToInsert.length > 0) {
       await scansCol.insertMany(docsToInsert, { ordered: false });
+    }
+    if (invertedOutBarcodes.length > 0) {
+      await outCol.updateMany(
+        { barcode: { $in: invertedOutBarcodes } },
+        { $set: { fgsInvert: true, fgsInvertedAt: now } }
+      );
     }
 
     return NextResponse.json({
@@ -258,7 +287,12 @@ export async function DELETE(req: NextRequest) {
     const clearAll = searchParams.get("all") === "true";
 
     if (clearAll) {
-      await db.collection("fgs_scans").deleteMany({});
+      await Promise.all([
+        db.collection("fgs_scans").deleteMany({}),
+        db
+          .collection("out_scans")
+          .updateMany({}, { $set: { fgsInvert: false, fgsInvertedAt: null } }),
+      ]);
       return NextResponse.json({ ok: true, clearedAll: true });
     }
 
@@ -269,12 +303,21 @@ export async function DELETE(req: NextRequest) {
       );
     }
 
+    const cleanBarcode = barcode.trim().toUpperCase();
     const res = await db
       .collection("fgs_scans")
-      .deleteOne({ barcode: barcode.trim().toUpperCase() });
+      .deleteOne({ barcode: cleanBarcode });
 
     if (res.deletedCount > 0) {
-      await reallocateAllScans(db);
+      await Promise.all([
+        reallocateAllScans(db),
+        db
+          .collection("out_scans")
+          .updateOne(
+            { barcode: cleanBarcode },
+            { $set: { fgsInvert: false, fgsInvertedAt: null } }
+          ),
+      ]);
     }
 
     return NextResponse.json({

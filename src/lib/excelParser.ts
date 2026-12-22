@@ -6,8 +6,8 @@ export interface TyreBalanceRow {
   tyreName: string;
   totalProdBalance: number;
   thisMonthProdBalance: number;
-  left: number;
-  right: number;
+  left: string;
+  right: string;
   totalReqPcs: number;
   thisMonthReqPcs: number;
   availableStock: number;
@@ -440,8 +440,8 @@ export async function parseOrderBalanceBuffer(
       tyreName,
       totalProdBalance: toNumber(rowMap.get(colTotalProd)),
       thisMonthProdBalance: toNumber(rowMap.get(colThisMonthProd)),
-      left: toNumber(rowMap.get(colLeft)),
-      right: toNumber(rowMap.get(colRight)),
+      left: toText(rowMap.get(colLeft)) || "-",
+      right: toText(rowMap.get(colRight)) || "-",
       totalReqPcs: toNumber(rowMap.get(colTotalReq)),
       thisMonthReqPcs: toNumber(rowMap.get(colThisMonthReq)),
       availableStock: toNumber(rowMap.get(colAvailStock)),

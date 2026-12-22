@@ -18,8 +18,10 @@ import {
   Calendar,
   Boxes,
   RotateCcw,
+  LogOut,
 } from "lucide-react";
 import FgsTab from "@/components/FgsTab";
+import OutTab from "@/components/OutTab";
 
 interface SyncMeta {
   liveMonth: string;
@@ -35,8 +37,8 @@ interface TyreRow {
   tyreName: string;
   totalProdBalance: number;
   thisMonthProdBalance: number;
-  left: number;
-  right: number;
+  left: string | number;
+  right: string | number;
   totalReqPcs: number;
   thisMonthReqPcs: number;
   availableStock: number;
@@ -65,11 +67,33 @@ function fmtNum(n: number | undefined | null): string {
   return Number(n).toLocaleString();
 }
 
+function renderStatusCell(val: string | number | undefined | null) {
+  if (val === undefined || val === null) {
+    return <span className="text-slate-400 dark:text-slate-600">-</span>;
+  }
+  const text = String(val).trim();
+  if (!text || text === "-" || text === "0") {
+    return <span className="text-slate-400 dark:text-slate-600">-</span>;
+  }
+  const isRunning = text.toUpperCase() === "RUNNING";
+  return (
+    <span
+      className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${
+        isRunning
+          ? "bg-emerald-100 dark:bg-emerald-950/80 text-emerald-700 dark:text-emerald-300 ring-1 ring-inset ring-emerald-500/30"
+          : "bg-indigo-100 dark:bg-indigo-950/80 text-indigo-700 dark:text-indigo-300 ring-1 ring-inset ring-indigo-500/30"
+      }`}
+    >
+      {text}
+    </span>
+  );
+}
+
 export default function Dashboard() {
   const [theme, setTheme] = useState<"light" | "dark">("dark");
-  const [activeTab, setActiveTab] = useState<"balance" | "orders" | "fgs">(
-    "balance"
-  );
+  const [activeTab, setActiveTab] = useState<
+    "balance" | "orders" | "fgs" | "out"
+  >("balance");
   const [meta, setMeta] = useState<SyncMeta | null>(null);
 
   // Sync state
@@ -97,6 +121,12 @@ export default function Dashboard() {
   const [selectedOrderCol, setSelectedOrderCol] = useState<string>("");
   const [itemSearch, setItemSearch] = useState("");
 
+  // OUT total badge
+  const [outTotals, setOutTotals] = useState({
+    totalOutQty: 0,
+    totalFgsInvert: 0,
+  });
+
   // Initialize theme from localStorage or system preference
   useEffect(() => {
     const saved = localStorage.getItem("fgs-theme");
@@ -113,12 +143,27 @@ export default function Dashboard() {
     document.documentElement.classList.toggle("dark", initial === "dark");
   }, []);
 
-  function toggleTheme() {
-    const next = theme === "dark" ? "light" : "dark";
+  function applyTheme(next: "light" | "dark") {
     setTheme(next);
     localStorage.setItem("fgs-theme", next);
     document.documentElement.classList.toggle("dark", next === "dark");
   }
+
+  const fetchOutBadge = useCallback(async () => {
+    try {
+      const res = await fetch("/api/out", { cache: "no-store" });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data?.totals) {
+        setOutTotals({
+          totalOutQty: data.totals.totalOutQty || 0,
+          totalFgsInvert: data.totals.totalFgsInvert || 0,
+        });
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
 
   const fetchBalance = useCallback(
     async (page: number, q: string, activeOnly: boolean) => {
@@ -189,9 +234,9 @@ export default function Dashboard() {
 
   useEffect(() => {
     fetchOrders();
-  }, [fetchOrders]);
+    fetchOutBadge();
+  }, [fetchOrders, fetchOutBadge]);
 
-  // Ensure orders are loaded whenever user opens Order Names tab
   useEffect(() => {
     if (activeTab === "orders" && orders.length === 0 && !loadingOrders) {
       fetchOrders();
@@ -245,8 +290,7 @@ export default function Dashboard() {
     return orders.filter(
       (o) =>
         o.orderName.toLowerCase().includes(q) ||
-        o.orderNo.toLowerCase().includes(q) ||
-        o.colLetter.toLowerCase().includes(q)
+        o.orderNo.toLowerCase().includes(q)
     );
   }, [orders, orderSearch]);
 
@@ -282,7 +326,7 @@ export default function Dashboard() {
   return (
     <div className="min-h-screen bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors">
       {/* Top Bar */}
-      <header className="sticky top-0 z-30 border-b border-slate-200/80 dark:border-slate-800 bg-white/85 dark:bg-slate-900/85 backdrop-blur-md">
+      <header className="sticky top-0 z-30 border-b border-slate-200/80 dark:border-slate-800 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md">
         <div className="mx-auto max-w-[1600px] px-4 py-3.5 sm:px-6">
           <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
             <div className="flex flex-wrap items-center gap-3">
@@ -318,9 +362,12 @@ export default function Dashboard() {
               </div>
             </div>
 
-            {/* Sync Form + Theme Toggle */}
-            <div className="flex flex-1 max-w-2xl items-center gap-2">
-              <form onSubmit={handleSync} className="flex flex-1 items-center gap-2">
+            {/* Sync Form + Prominent Light/Dark Mode Switch */}
+            <div className="flex flex-1 flex-wrap max-w-3xl items-center gap-2.5 justify-end">
+              <form
+                onSubmit={handleSync}
+                className="flex flex-1 min-w-[260px] items-center gap-2"
+              >
                 <input
                   type="url"
                   value={dropboxUrl}
@@ -340,23 +387,33 @@ export default function Dashboard() {
                 </button>
               </form>
 
-              <button
-                type="button"
-                onClick={toggleTheme}
-                aria-label="Toggle dark or light mode"
-                title={
-                  theme === "dark"
-                    ? "Switch to Light Mode"
-                    : "Switch to Dark Mode"
-                }
-                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-amber-300 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer transition-colors"
-              >
-                {theme === "dark" ? (
-                  <Sun className="h-4 w-4" />
-                ) : (
-                  <Moon className="h-4 w-4" />
-                )}
-              </button>
+              {/* Labeled Light / Dark Mode Switcher */}
+              <div className="inline-flex items-center rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 p-0.5 text-xs font-semibold">
+                <button
+                  type="button"
+                  onClick={() => applyTheme("light")}
+                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 transition-all cursor-pointer ${
+                    theme === "light"
+                      ? "bg-white text-amber-600 shadow-xs"
+                      : "text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
+                  }`}
+                >
+                  <Sun className="h-3.5 w-3.5" />
+                  Light
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applyTheme("dark")}
+                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 transition-all cursor-pointer ${
+                    theme === "dark"
+                      ? "bg-slate-900 text-indigo-300 shadow-xs"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  <Moon className="h-3.5 w-3.5" />
+                  Dark
+                </button>
+              </div>
             </div>
           </div>
 
@@ -377,7 +434,7 @@ export default function Dashboard() {
             </div>
           )}
 
-          {/* Tabs */}
+          {/* Navigation Tabs */}
           <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-slate-200/70 dark:border-slate-800 pt-2.5">
             <button
               type="button"
@@ -437,7 +494,7 @@ export default function Dashboard() {
               }`}
             >
               <Barcode className="h-4 w-4" />
-              FGS Scanner
+              FGS
               {totalAllocatedFgs > 0 && (
                 <span
                   className={`rounded-full px-2 py-0.5 text-xs ${
@@ -447,6 +504,35 @@ export default function Dashboard() {
                   }`}
                 >
                   {fmtNum(totalAllocatedFgs)}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab("out")}
+              className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition-all cursor-pointer ${
+                activeTab === "out"
+                  ? "bg-gradient-to-r from-orange-500 to-rose-600 text-white shadow-sm"
+                  : "text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white"
+              }`}
+            >
+              <LogOut className="h-4 w-4" />
+              OUT
+              {outTotals.totalOutQty > 0 && (
+                <span
+                  className={`rounded-full px-2 py-0.5 text-xs ${
+                    activeTab === "out"
+                      ? "bg-white/20 text-white"
+                      : "bg-orange-100 dark:bg-orange-950 text-orange-700 dark:text-orange-300"
+                  }`}
+                >
+                  {fmtNum(outTotals.totalOutQty)}
+                </span>
+              )}
+              {outTotals.totalFgsInvert > 0 && (
+                <span className="rounded-full bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                  {outTotals.totalFgsInvert} INVERT
                 </span>
               )}
             </button>
@@ -503,10 +589,13 @@ export default function Dashboard() {
             <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-sm flex items-center justify-between">
               <div>
                 <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                  FGS Allocated Qty
+                  FGS / OUT Qty
                 </p>
                 <p className="mt-1 text-2xl font-bold text-slate-900 dark:text-white tabular-nums">
-                  {fmtNum(totalAllocatedFgs)}
+                  {fmtNum(totalAllocatedFgs)}{" "}
+                  <span className="text-sm font-semibold text-orange-600 dark:text-orange-400">
+                    / {fmtNum(outTotals.totalOutQty)} OUT
+                  </span>
                 </p>
               </div>
               <div className="h-10 w-10 rounded-xl bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 flex items-center justify-center">
@@ -596,10 +685,10 @@ export default function Dashboard() {
                       <th className="px-3 py-3 font-semibold text-right whitespace-nowrap">
                         This Month Prod. Bal
                       </th>
-                      <th className="px-3 py-3 font-semibold text-right whitespace-nowrap">
+                      <th className="px-3 py-3 font-semibold text-center whitespace-nowrap">
                         LEFT
                       </th>
-                      <th className="px-3 py-3 font-semibold text-right whitespace-nowrap">
+                      <th className="px-3 py-3 font-semibold text-center whitespace-nowrap">
                         RIGHT
                       </th>
                       <th className="px-3 py-3 font-semibold text-right whitespace-nowrap">
@@ -608,7 +697,7 @@ export default function Dashboard() {
                       <th className="px-3 py-3 font-semibold text-right whitespace-nowrap">
                         This Month Req. Pcs
                       </th>
-                      <th className="px-3 py-3 font-semibold text-right whitespace-nowrap">
+                      <th className="px-3 py-3 font-semibold text-right whitespace-nowrap bg-emerald-50 dark:bg-emerald-950/60 text-emerald-900 dark:text-emerald-300">
                         Available Stock
                       </th>
                     </tr>
@@ -650,11 +739,11 @@ export default function Dashboard() {
                           <td className="px-3 py-2.5 text-right tabular-nums text-slate-700 dark:text-slate-300">
                             {fmtNum(t.thisMonthProdBalance)}
                           </td>
-                          <td className="px-3 py-2.5 text-right tabular-nums text-slate-600 dark:text-slate-400">
-                            {fmtNum(t.left)}
+                          <td className="px-3 py-2.5 text-center whitespace-nowrap">
+                            {renderStatusCell(t.left)}
                           </td>
-                          <td className="px-3 py-2.5 text-right tabular-nums text-slate-600 dark:text-slate-400">
-                            {fmtNum(t.right)}
+                          <td className="px-3 py-2.5 text-center whitespace-nowrap">
+                            {renderStatusCell(t.right)}
                           </td>
                           <td className="px-3 py-2.5 text-right tabular-nums font-medium text-slate-800 dark:text-slate-200">
                             {fmtNum(t.totalReqPcs)}
@@ -662,7 +751,7 @@ export default function Dashboard() {
                           <td className="px-3 py-2.5 text-right tabular-nums font-semibold text-blue-600 dark:text-sky-400">
                             {fmtNum(t.thisMonthReqPcs)}
                           </td>
-                          <td className="px-3 py-2.5 text-right tabular-nums font-semibold text-emerald-600 dark:text-emerald-400">
+                          <td className="px-3 py-2.5 text-right tabular-nums font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-50/50 dark:bg-emerald-950/25">
                             {fmtNum(t.availableStock)}
                           </td>
                         </tr>
@@ -734,11 +823,11 @@ export default function Dashboard() {
                 <div className="border-b border-slate-200 dark:border-slate-800 p-3.5 space-y-2.5 bg-slate-50/70 dark:bg-slate-900/90">
                   <div className="flex items-center justify-between">
                     <h2 className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
-                      Work Order Names ({filteredOrders.length})
+                      Work Orders ({filteredOrders.length})
                     </h2>
                     <div className="flex items-center gap-1.5">
                       {meta?.liveMonth && (
-                        <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/70 px-2 py-0.5 rounded-full border border-emerald-200 dark:border-emerald-800/60">
+                        <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/70 px-2.5 py-0.5 rounded-full border border-emerald-200 dark:border-emerald-800/60">
                           Month: {meta.liveMonth}
                         </span>
                       )}
@@ -768,7 +857,7 @@ export default function Dashboard() {
                   </div>
                 </div>
 
-                <div className="flex-1 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
+                <div className="flex-1 overflow-y-auto p-2 space-y-2">
                   {loadingOrders ? (
                     <div className="p-8 text-center text-xs text-slate-500 dark:text-slate-400">
                       Loading live Work Orders...
@@ -789,12 +878,11 @@ export default function Dashboard() {
                     filteredOrders.map((o) => {
                       const isSelected =
                         selectedOrder?.colLetter === o.colLetter;
+                      const fgsVal = o.fgsTotal || 0;
+                      const balVal = Math.max(0, o.orderQty - fgsVal);
                       const pct =
                         o.orderQty > 0
-                          ? Math.min(
-                              100,
-                              Math.round(((o.fgsTotal || 0) / o.orderQty) * 100)
-                            )
+                          ? Math.min(100, Math.round((fgsVal / o.orderQty) * 100))
                           : 0;
                       return (
                         <button
@@ -804,10 +892,10 @@ export default function Dashboard() {
                             setSelectedOrderCol(o.colLetter);
                             setItemSearch("");
                           }}
-                          className={`w-full text-left px-3.5 py-3 transition-colors cursor-pointer ${
+                          className={`w-full text-left rounded-xl border p-3.5 transition-all cursor-pointer ${
                             isSelected
-                              ? "bg-gradient-to-r from-indigo-600 to-blue-600 text-white"
-                              : "hover:bg-slate-50 dark:hover:bg-slate-800/60 text-slate-900 dark:text-slate-100"
+                              ? "border-indigo-500 bg-gradient-to-br from-indigo-600 to-blue-600 text-white shadow-md"
+                              : "border-slate-200/80 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/60 hover:bg-white dark:hover:bg-slate-800/80 text-slate-900 dark:text-slate-100"
                           }`}
                         >
                           <div className="flex items-start justify-between gap-2">
@@ -815,74 +903,79 @@ export default function Dashboard() {
                               {o.orderName}
                             </span>
                             <span
-                              className={`shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-mono ${
+                              className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
                                 isSelected
                                   ? "bg-white/20 text-white"
-                                  : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300"
+                                  : "bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300"
                               }`}
                             >
-                              Col {o.colLetter}
+                              {pct}%
                             </span>
                           </div>
+
                           <div
-                            className={`mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] ${
+                            className={`mt-1.5 flex flex-wrap items-center gap-2 text-[11px] ${
                               isSelected
                                 ? "text-indigo-100"
                                 : "text-slate-500 dark:text-slate-400"
                             }`}
                           >
-                            <span>
-                              WO NO:{" "}
-                              <strong
-                                className={
-                                  isSelected
-                                    ? "text-white"
-                                    : "text-slate-700 dark:text-slate-200"
-                                }
-                              >
-                                {o.orderNo || "-"}
-                              </strong>
+                            <span
+                              className={`rounded-md px-1.5 py-0.5 font-medium ${
+                                isSelected
+                                  ? "bg-white/15 text-white"
+                                  : "bg-slate-200/70 dark:bg-slate-800 text-slate-700 dark:text-slate-300"
+                              }`}
+                            >
+                              WO: {o.orderNo || "-"}
                             </span>
-                            <span>
-                              Total Qty:{" "}
-                              <strong
-                                className={
-                                  isSelected
-                                    ? "text-white"
-                                    : "text-slate-700 dark:text-slate-200"
-                                }
-                              >
-                                {fmtNum(o.orderQty)}
-                              </strong>
-                            </span>
-                            <span>
-                              SKUs:{" "}
-                              <strong
-                                className={
-                                  isSelected
-                                    ? "text-emerald-200"
-                                    : "text-emerald-600 dark:text-emerald-400"
-                                }
-                              >
-                                {o.itemCount}
-                              </strong>
-                            </span>
-                            <span>
-                              FGS:{" "}
-                              <strong
-                                className={
-                                  isSelected
-                                    ? "text-white"
-                                    : "text-indigo-600 dark:text-sky-400"
-                                }
-                              >
-                                {fmtNum(o.fgsTotal || 0)}
-                              </strong>
-                            </span>
+                            <span>{o.itemCount} SKUs</span>
                           </div>
+
+                          <div className="mt-2.5 grid grid-cols-3 gap-1.5 text-[11px] tabular-nums">
+                            <div
+                              className={`rounded-lg px-2 py-1 ${
+                                isSelected
+                                  ? "bg-white/15 text-white"
+                                  : "bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-sky-300"
+                              }`}
+                            >
+                              <div className="text-[9px] uppercase opacity-75">
+                                Order Qty
+                              </div>
+                              <div className="font-bold">
+                                {fmtNum(o.orderQty)}
+                              </div>
+                            </div>
+                            <div
+                              className={`rounded-lg px-2 py-1 ${
+                                isSelected
+                                  ? "bg-white/15 text-emerald-200"
+                                  : "bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300"
+                              }`}
+                            >
+                              <div className="text-[9px] uppercase opacity-75">
+                                FGS
+                              </div>
+                              <div className="font-bold">{fmtNum(fgsVal)}</div>
+                            </div>
+                            <div
+                              className={`rounded-lg px-2 py-1 ${
+                                isSelected
+                                  ? "bg-white/15 text-amber-200"
+                                  : "bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300"
+                              }`}
+                            >
+                              <div className="text-[9px] uppercase opacity-75">
+                                Balance
+                              </div>
+                              <div className="font-bold">{fmtNum(balVal)}</div>
+                            </div>
+                          </div>
+
                           {/* Progress Bar */}
                           <div
-                            className={`mt-2 h-1.5 w-full rounded-full overflow-hidden ${
+                            className={`mt-2.5 h-1.5 w-full rounded-full overflow-hidden ${
                               isSelected
                                 ? "bg-white/20"
                                 : "bg-slate-200 dark:bg-slate-800"
@@ -915,48 +1008,53 @@ export default function Dashboard() {
                       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                         <div>
                           <div className="flex flex-wrap items-center gap-2">
-                            <span className="rounded-md bg-slate-900 dark:bg-indigo-600 px-2 py-0.5 text-[11px] font-mono text-white">
-                              Col {selectedOrder.colLetter}
-                            </span>
-                            <span className="rounded-md bg-emerald-100 dark:bg-emerald-950/70 px-2 py-0.5 text-[11px] font-semibold text-emerald-800 dark:text-emerald-300">
+                            <span className="rounded-md bg-emerald-100 dark:bg-emerald-950/70 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800 dark:text-emerald-300">
                               Month: {selectedOrder.month}
                             </span>
                             {selectedOrder.orderNo && (
-                              <span className="rounded-md bg-slate-200 dark:bg-slate-800 px-2 py-0.5 text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                              <span className="rounded-md bg-indigo-100 dark:bg-indigo-950/70 px-2.5 py-0.5 text-[11px] font-bold text-indigo-800 dark:text-indigo-300">
                                 WO NO: {selectedOrder.orderNo}
                               </span>
                             )}
+                            <span className="rounded-md bg-slate-200 dark:bg-slate-800 px-2 py-0.5 text-[11px] font-medium text-slate-700 dark:text-slate-300">
+                              {selectedOrder.itemCount} Tyre SKUs
+                            </span>
                           </div>
                           <h3 className="mt-2 text-base font-bold text-slate-900 dark:text-white">
                             {selectedOrder.orderName}
                           </h3>
                         </div>
 
-                        <div className="flex shrink-0 flex-wrap items-center gap-2.5">
-                          <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-1.5 text-right">
-                            <div className="text-[10px] uppercase text-slate-500 dark:text-slate-400 font-medium">
-                              Total Qty (R2)
+                        {/* Highlighted KPI Pills */}
+                        <div className="flex shrink-0 flex-wrap items-center gap-2">
+                          <div className="rounded-xl border border-blue-200 dark:border-blue-800/60 bg-blue-50 dark:bg-blue-950/50 px-3 py-1.5 text-right">
+                            <div className="text-[10px] uppercase text-blue-700 dark:text-sky-300 font-semibold">
+                              Order Qty
                             </div>
-                            <div className="text-sm font-bold text-slate-900 dark:text-white tabular-nums">
+                            <div className="text-sm font-extrabold text-blue-800 dark:text-sky-200 tabular-nums">
                               {fmtNum(selectedOrder.orderQty)}
                             </div>
                           </div>
-                          <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-1.5 text-right">
-                            <div className="text-[10px] uppercase text-slate-500 dark:text-slate-400 font-medium">
-                              Tyre Items
+                          <div className="rounded-xl border border-emerald-200 dark:border-emerald-800/60 bg-emerald-50 dark:bg-emerald-950/50 px-3 py-1.5 text-right">
+                            <div className="text-[10px] uppercase text-emerald-700 dark:text-emerald-300 font-semibold">
+                              FGS
                             </div>
-                            <div className="text-sm font-bold text-blue-600 dark:text-sky-400 tabular-nums">
-                              {selectedOrder.itemCount} rows (
-                              {fmtNum(selectedOrder.totalItemQty)} pcs)
+                            <div className="text-sm font-extrabold text-emerald-800 dark:text-emerald-200 tabular-nums">
+                              {fmtNum(selectedOrder.fgsTotal || 0)}
                             </div>
                           </div>
-                          <div className="rounded-xl border border-emerald-200 dark:border-emerald-800/60 bg-emerald-50 dark:bg-emerald-950/40 px-3 py-1.5 text-right">
-                            <div className="text-[10px] uppercase text-emerald-700 dark:text-emerald-400 font-medium">
-                              FGS Stock
+                          <div className="rounded-xl border border-amber-200 dark:border-amber-800/60 bg-amber-50 dark:bg-amber-950/50 px-3 py-1.5 text-right">
+                            <div className="text-[10px] uppercase text-amber-700 dark:text-amber-300 font-semibold">
+                              Balance
                             </div>
-                            <div className="text-sm font-bold text-emerald-800 dark:text-emerald-300 tabular-nums">
-                              {fmtNum(selectedOrder.fgsTotal || 0)} /{" "}
-                              {fmtNum(selectedOrder.orderQty)}
+                            <div className="text-sm font-extrabold text-amber-800 dark:text-amber-200 tabular-nums">
+                              {fmtNum(
+                                Math.max(
+                                  0,
+                                  selectedOrder.orderQty -
+                                    (selectedOrder.fgsTotal || 0)
+                                )
+                              )}
                             </div>
                           </div>
                         </div>
@@ -974,40 +1072,40 @@ export default function Dashboard() {
                       </div>
                     </div>
 
-                    {/* Filtered Non-Zero Items Table */}
+                    {/* Filtered Non-Zero Items Table with Highlighted Order Qty, FGS, Balance, Available Stock */}
                     <div className="flex-1 overflow-auto">
                       <table className="w-full text-left text-xs">
-                        <thead className="bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 uppercase tracking-wider border-b border-slate-200 dark:border-slate-700 sticky top-0">
+                        <thead className="bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 uppercase tracking-wider border-b border-slate-200 dark:border-slate-700 sticky top-0 z-10">
                           <tr>
                             <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
                               PID2
                             </th>
-                            <th className="px-3 py-2.5 font-semibold min-w-[240px]">
+                            <th className="px-3 py-2.5 font-semibold min-w-[220px]">
                               Tyre name
                             </th>
-                            <th className="px-3 py-2.5 font-semibold text-right whitespace-nowrap bg-blue-50 dark:bg-blue-950/60 text-blue-900 dark:text-sky-300">
+                            <th className="px-3 py-2.5 font-bold text-right whitespace-nowrap bg-blue-100/90 dark:bg-blue-950/80 text-blue-900 dark:text-sky-200 border-x border-blue-200/70 dark:border-blue-900/50">
                               Order Qty
                             </th>
-                            <th className="px-3 py-2.5 font-semibold text-right whitespace-nowrap bg-emerald-50 dark:bg-emerald-950/60 text-emerald-900 dark:text-emerald-300">
+                            <th className="px-3 py-2.5 font-bold text-right whitespace-nowrap bg-emerald-100/90 dark:bg-emerald-950/80 text-emerald-900 dark:text-emerald-200 border-r border-emerald-200/70 dark:border-emerald-900/50">
                               FGS
                             </th>
-                            <th className="px-3 py-2.5 font-semibold text-right whitespace-nowrap">
+                            <th className="px-3 py-2.5 font-bold text-right whitespace-nowrap bg-amber-100/90 dark:bg-amber-950/80 text-amber-900 dark:text-amber-200 border-r border-amber-200/70 dark:border-amber-900/50">
                               Balance
                             </th>
-                            <th className="px-3 py-2.5 font-semibold text-right whitespace-nowrap">
+                            <th className="px-3 py-2.5 font-bold text-right whitespace-nowrap bg-cyan-100/90 dark:bg-cyan-950/80 text-cyan-900 dark:text-cyan-200 border-r border-cyan-200/70 dark:border-cyan-900/50">
                               Available Stock
+                            </th>
+                            <th className="px-3 py-2.5 font-semibold text-center whitespace-nowrap">
+                              LEFT
+                            </th>
+                            <th className="px-3 py-2.5 font-semibold text-center whitespace-nowrap">
+                              RIGHT
                             </th>
                             <th className="px-3 py-2.5 font-semibold text-right whitespace-nowrap">
                               This Month Prod. Bal
                             </th>
                             <th className="px-3 py-2.5 font-semibold text-right whitespace-nowrap">
                               Total Prod. Bal
-                            </th>
-                            <th className="px-3 py-2.5 font-semibold text-right whitespace-nowrap">
-                              LEFT
-                            </th>
-                            <th className="px-3 py-2.5 font-semibold text-right whitespace-nowrap">
-                              RIGHT
                             </th>
                             <th className="px-3 py-2.5 font-semibold text-right whitespace-nowrap">
                               This Month Req.
@@ -1033,37 +1131,45 @@ export default function Dashboard() {
                                   key={`${selectedOrder.colLetter}-${item.rowNum}`}
                                   className="hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors"
                                 >
-                                  <td className="px-3 py-2 font-mono font-semibold text-slate-900 dark:text-white whitespace-nowrap">
+                                  <td className="px-3 py-2.5 font-mono font-semibold text-slate-900 dark:text-white whitespace-nowrap">
                                     {item.pid2 || "-"}
                                   </td>
-                                  <td className="px-3 py-2 text-slate-800 dark:text-slate-200">
+                                  <td className="px-3 py-2.5 text-slate-800 dark:text-slate-200">
                                     {item.tyreName}
                                   </td>
-                                  <td className="px-3 py-2 text-right tabular-nums font-bold text-blue-600 dark:text-sky-400 bg-blue-50/40 dark:bg-blue-950/20">
-                                    {fmtNum(item.qty)}
+                                  <td className="px-3 py-2.5 text-right tabular-nums bg-blue-50/80 dark:bg-blue-950/40 border-x border-blue-100 dark:border-blue-900/30">
+                                    <span className="inline-block rounded-md bg-blue-600/10 dark:bg-sky-500/20 px-2 py-0.5 font-extrabold text-blue-700 dark:text-sky-300">
+                                      {fmtNum(item.qty)}
+                                    </span>
                                   </td>
-                                  <td className="px-3 py-2 text-right tabular-nums font-bold text-emerald-700 dark:text-emerald-400 bg-emerald-50/40 dark:bg-emerald-950/20">
-                                    {fmtNum(fgs)}
+                                  <td className="px-3 py-2.5 text-right tabular-nums bg-emerald-50/80 dark:bg-emerald-950/40 border-r border-emerald-100 dark:border-emerald-900/30">
+                                    <span className="inline-block rounded-md bg-emerald-600/15 dark:bg-emerald-500/20 px-2 py-0.5 font-extrabold text-emerald-700 dark:text-emerald-300">
+                                      {fmtNum(fgs)}
+                                    </span>
                                   </td>
-                                  <td className="px-3 py-2 text-right tabular-nums text-slate-600 dark:text-slate-400">
-                                    {fmtNum(rem)}
+                                  <td className="px-3 py-2.5 text-right tabular-nums bg-amber-50/80 dark:bg-amber-950/40 border-r border-amber-100 dark:border-amber-900/30">
+                                    <span className="inline-block rounded-md bg-amber-600/15 dark:bg-amber-500/20 px-2 py-0.5 font-extrabold text-amber-800 dark:text-amber-300">
+                                      {fmtNum(rem)}
+                                    </span>
                                   </td>
-                                  <td className="px-3 py-2 text-right tabular-nums font-semibold text-emerald-600 dark:text-emerald-400">
-                                    {fmtNum(item.availableStock)}
+                                  <td className="px-3 py-2.5 text-right tabular-nums bg-cyan-50/80 dark:bg-cyan-950/40 border-r border-cyan-100 dark:border-cyan-900/30">
+                                    <span className="inline-block rounded-md bg-cyan-600/15 dark:bg-cyan-500/20 px-2 py-0.5 font-extrabold text-cyan-800 dark:text-cyan-300">
+                                      {fmtNum(item.availableStock)}
+                                    </span>
                                   </td>
-                                  <td className="px-3 py-2 text-right tabular-nums text-slate-700 dark:text-slate-300">
+                                  <td className="px-3 py-2.5 text-center whitespace-nowrap">
+                                    {renderStatusCell(item.left)}
+                                  </td>
+                                  <td className="px-3 py-2.5 text-center whitespace-nowrap">
+                                    {renderStatusCell(item.right)}
+                                  </td>
+                                  <td className="px-3 py-2.5 text-right tabular-nums text-slate-700 dark:text-slate-300">
                                     {fmtNum(item.thisMonthProdBalance)}
                                   </td>
-                                  <td className="px-3 py-2 text-right tabular-nums text-slate-700 dark:text-slate-300">
+                                  <td className="px-3 py-2.5 text-right tabular-nums text-slate-700 dark:text-slate-300">
                                     {fmtNum(item.totalProdBalance)}
                                   </td>
-                                  <td className="px-3 py-2 text-right tabular-nums text-slate-600 dark:text-slate-400">
-                                    {fmtNum(item.left)}
-                                  </td>
-                                  <td className="px-3 py-2 text-right tabular-nums text-slate-600 dark:text-slate-400">
-                                    {fmtNum(item.right)}
-                                  </td>
-                                  <td className="px-3 py-2 text-right tabular-nums text-slate-700 dark:text-slate-300">
+                                  <td className="px-3 py-2.5 text-right tabular-nums text-slate-700 dark:text-slate-300">
                                     {fmtNum(item.thisMonthReqPcs)}
                                   </td>
                                 </tr>
@@ -1081,7 +1187,17 @@ export default function Dashboard() {
         )}
 
         {/* TAB 3: FGS SCANNING */}
-        {activeTab === "fgs" && <FgsTab onFgsChanged={fetchOrders} />}
+        {activeTab === "fgs" && (
+          <FgsTab
+            onFgsChanged={() => {
+              fetchOrders();
+              fetchOutBadge();
+            }}
+          />
+        )}
+
+        {/* TAB 4: OUT SCANNING */}
+        {activeTab === "out" && <OutTab onOutChanged={fetchOutBadge} />}
       </main>
     </div>
   );

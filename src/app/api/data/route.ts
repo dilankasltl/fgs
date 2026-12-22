@@ -70,6 +70,8 @@ export async function GET(req: NextRequest) {
               { totalProdBalance: { $gt: 0 } },
               { thisMonthProdBalance: { $gt: 0 } },
               { availableStock: { $gt: 0 } },
+              { left: { $nin: ["-", ""] } },
+              { right: { $nin: ["-", ""] } },
             ],
           },
         ];
