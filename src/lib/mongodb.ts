@@ -7,9 +7,15 @@ declare global {
 }
 
 function getClientPromise(): Promise<MongoClient> {
-  const uri = process.env.MONGODB_URI;
+  const uri =
+    process.env.MONGODB_URI ||
+    process.env.MONGODB_URL ||
+    process.env.MONGO_URI ||
+    process.env.MONGO_URL;
   if (!uri) {
-    throw new Error("MONGODB_URI environment variable is not defined");
+    throw new Error(
+      "MONGODB_URI environment variable is not defined. Add MONGODB_URI in Vercel Project Settings -> Environment Variables and Redeploy."
+    );
   }
 
   if (process.env.NODE_ENV === "development") {
