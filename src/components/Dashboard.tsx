@@ -20,6 +20,7 @@ import {
   RotateCcw,
   LogOut,
   Clock,
+  Printer,
 } from "lucide-react";
 import FgsTab from "@/components/FgsTab";
 import TimeLineTab from "@/components/TimeLineTab";
@@ -831,7 +832,7 @@ export default function Dashboard() {
 
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
               {/* Left List: Work Order Names */}
-              <div className="lg:col-span-4 xl:col-span-4 flex flex-col rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden h-[calc(100vh-250px)] min-h-[520px] shadow-sm">
+              <div className="no-print lg:col-span-4 xl:col-span-4 flex flex-col rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden h-[calc(100vh-250px)] min-h-[520px] shadow-sm">
                 <div className="border-b border-slate-200 dark:border-slate-800 p-3.5 space-y-2.5 bg-slate-50/70 dark:bg-slate-900/90">
                   <div className="flex items-center justify-between">
                     <h2 className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
@@ -1008,7 +1009,7 @@ export default function Dashboard() {
               </div>
 
               {/* Right Panel: Selected Work Order Details */}
-              <div className="lg:col-span-8 xl:col-span-8 flex flex-col rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden h-[calc(100vh-250px)] min-h-[520px] shadow-sm">
+              <div className="print-section lg:col-span-8 xl:col-span-8 print:col-span-12 flex flex-col rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden h-[calc(100vh-250px)] min-h-[520px] shadow-sm">
                 {!selectedOrder ? (
                   <div className="flex-1 flex items-center justify-center p-8 text-sm text-slate-500 dark:text-slate-400">
                     Select a Work Order Name on the left to view its tyre items.
@@ -1035,9 +1036,12 @@ export default function Dashboard() {
                           <h3 className="mt-2 text-base font-bold text-slate-900 dark:text-white">
                             {selectedOrder.orderName}
                           </h3>
+                          <p className="hidden print-only text-[11px] text-slate-600 mt-0.5">
+                            Printed: {new Date().toLocaleString()}
+                          </p>
                         </div>
 
-                        {/* Highlighted KPI Pills */}
+                        {/* Highlighted KPI Pills + Print Order Button */}
                         <div className="flex shrink-0 flex-wrap items-center gap-2">
                           <div className="rounded-xl border border-blue-200 dark:border-blue-800/60 bg-blue-50 dark:bg-blue-950/50 px-3 py-1.5 text-right">
                             <div className="text-[10px] uppercase text-blue-700 dark:text-sky-300 font-semibold">
@@ -1069,10 +1073,18 @@ export default function Dashboard() {
                               )}
                             </div>
                           </div>
+                          <button
+                            type="button"
+                            onClick={() => window.print()}
+                            className="no-print inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 px-3.5 py-2 text-xs font-semibold text-white shadow-sm hover:from-violet-500 hover:to-indigo-500 cursor-pointer transition-all"
+                          >
+                            <Printer className="h-3.5 w-3.5" />
+                            Print Order
+                          </button>
                         </div>
                       </div>
 
-                      <div className="mt-3 relative max-w-sm">
+                      <div className="no-print mt-3 relative max-w-sm">
                         <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
                         <input
                           type="text"
@@ -1085,7 +1097,7 @@ export default function Dashboard() {
                     </div>
 
                     {/* Filtered Non-Zero Items Table with Highlighted Order Qty, FGS, Balance, Available Stock */}
-                    <div className="flex-1 overflow-auto">
+                    <div className="print-expand flex-1 overflow-auto">
                       <table className="w-full text-left text-xs">
                         <thead className="bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 uppercase tracking-wider border-b border-slate-200 dark:border-slate-700 sticky top-0 z-10">
                           <tr>

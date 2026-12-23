@@ -55,10 +55,27 @@ body {
   .print-only {
     display: block !important;
   }
-  .print-reset {
-    background: #ffffff !important;
-    color: #000000 !important;
+  .print-reset,
+  .print-section,
+  .print-section * {
+    background-color: transparent !important;
+    background-image: none !important;
+    color: #0f172a !important;
     border-color: #cbd5e1 !important;
     box-shadow: none !important;
+  }
+  .print-section {
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+    border: none !important;
+  }
+  .print-section .print-expand {
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+  }
+  .print-section thead {
+    background-color: #f1f5f9 !important;
   }
 }
