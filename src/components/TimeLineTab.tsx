@@ -376,7 +376,7 @@ export default function TimeLineTab() {
               <div className="flex items-center gap-2">
                 <BarChart3 className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
                 <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-200">
-                  Hourly FGS Graph — {data.selectedDate} (Sri Lanka Time)
+                  Hourly FGS Graph — {data.selectedDate}
                 </h3>
               </div>
               <div className="no-print flex items-center gap-3 text-xs">
