@@ -1,5 +1,12 @@
 import { Db, ObjectId } from "mongodb";
 import type { LiveOrder } from "./excelParser";
+import {
+  normalizeBarcode,
+  extractPid2FromBarcode,
+  parseBarcodeInput,
+} from "./barcode";
+
+export { normalizeBarcode, extractPid2FromBarcode, parseBarcodeInput };
 
 export type FgsScanStatus = "allocated" | "excess";
 
@@ -14,39 +21,6 @@ export interface FgsScanRecord {
   status: FgsScanStatus;
   fromOutInvert?: boolean;
   scannedAt: string;
-}
-
-export function normalizeBarcode(raw: string): string {
-  return raw.trim().toUpperCase();
-}
-
-/**
- * Extracts PID2 from a scanned barcode such as "P-087308L230706493A" -> "P-087308"
- * (everything to the left of the first 'L').
- */
-export function extractPid2FromBarcode(rawBarcode: string): string {
-  const clean = normalizeBarcode(rawBarcode);
-  const lIndex = clean.indexOf("L");
-  if (lIndex > 0) {
-    return clean.slice(0, lIndex).trim();
-  }
-  return clean;
-}
-
-export function parseBarcodeInput(input: string | string[]): string[] {
-  const rawList = Array.isArray(input)
-    ? input
-    : input.split(/[\r\n,;]+/);
-
-  const seen = new Set<string>();
-  const result: string[] = [];
-  for (const item of rawList) {
-    const clean = normalizeBarcode(item);
-    if (!clean || seen.has(clean)) continue;
-    seen.add(clean);
-    result.push(clean);
-  }
-  return result;
 }
 
 /**

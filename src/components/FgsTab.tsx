@@ -15,6 +15,8 @@ import {
   Sparkles,
 } from "lucide-react";
 
+import { extractPid2FromBarcode } from "@/lib/barcode";
+
 interface OrderItemWithFgs {
   rowNum: number;
   pid2: string;
@@ -63,12 +65,6 @@ interface ScanOutcome {
 
 interface FgsTabProps {
   onFgsChanged?: () => void;
-}
-
-function previewPid2(raw: string): string {
-  const upper = raw.trim().toUpperCase();
-  const idx = upper.indexOf("L");
-  return idx > 0 ? upper.slice(0, idx) : upper;
 }
 
 function fmtNum(n: number | undefined | null): string {
@@ -238,10 +234,15 @@ export default function FgsTab({ onFgsChanged }: FgsTabProps) {
                   <code className="font-mono font-semibold text-slate-700 dark:text-slate-200">
                     L
                   </code>{" "}
+                  or{" "}
+                  <code className="font-mono font-semibold text-slate-700 dark:text-slate-200">
+                    M
+                  </code>{" "}
                   (e.g.{" "}
-                  <code className="font-mono">P-087308L230706493A</code> &rarr;{" "}
+                  <code className="font-mono">P-087308L...</code> /{" "}
+                  <code className="font-mono">P-010925M...</code> &rarr;{" "}
                   <code className="font-mono font-semibold text-blue-600 dark:text-sky-400">
-                    P-087308
+                    P-010925
                   </code>
                   ) and matches the first open Work Order.
                 </p>
@@ -298,7 +299,7 @@ export default function FgsTab({ onFgsChanged }: FgsTabProps) {
                 <p className="text-xs text-slate-500 dark:text-slate-400">
                   Extracted PID2:{" "}
                   <span className="font-mono font-bold text-indigo-600 dark:text-indigo-400">
-                    {previewPid2(singleInput)}
+                    {extractPid2FromBarcode(singleInput)}
                   </span>
                 </p>
               )}

@@ -12,6 +12,8 @@ import {
   Boxes,
 } from "lucide-react";
 
+import { extractPid2FromBarcode } from "@/lib/barcode";
+
 interface OutScanRow {
   barcode: string;
   pid2: string;
@@ -38,12 +40,6 @@ interface OutScanOutcome {
 
 interface OutTabProps {
   onOutChanged?: () => void;
-}
-
-function previewPid2(raw: string): string {
-  const upper = raw.trim().toUpperCase();
-  const idx = upper.indexOf("L");
-  return idx > 0 ? upper.slice(0, idx) : upper;
 }
 
 function fmtNum(n: number | undefined | null): string {
@@ -257,7 +253,7 @@ export default function OutTab({ onOutChanged }: OutTabProps) {
                 <p className="text-xs text-slate-500 dark:text-slate-400">
                   Extracted PID2:{" "}
                   <span className="font-mono font-bold text-orange-600 dark:text-orange-400">
-                    {previewPid2(singleInput)}
+                    {extractPid2FromBarcode(singleInput)}
                   </span>
                 </p>
               )}
