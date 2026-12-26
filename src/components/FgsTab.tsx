@@ -89,39 +89,46 @@ export default function FgsTab({ onFgsChanged }: FgsTabProps) {
   });
   const [loading, setLoading] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState<"all" | "allocated" | "excess">("all");
   const [onlyOrdersWithFgs, setOnlyOrdersWithFgs] = useState(true);
   const [expandedCol, setExpandedCol] = useState<string | null>(null);
 
   const singleInputRef = useRef<HTMLInputElement>(null);
 
-  const loadFgsData = useCallback(async (q: string) => {
-    setLoading(true);
-    try {
-      const params = new URLSearchParams();
-      if (q.trim()) params.set("q", q.trim());
-      const res = await fetch(`/api/fgs?${params.toString()}`, {
-        cache: "no-store",
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Failed to load FGS data");
-      setScans(data.scans || []);
-      setOrderSummary(data.orderSummary || []);
-      setTotals(
-        data.totals || { totalScanned: 0, totalAllocated: 0, totalExcess: 0 }
-      );
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Failed to load FGS data");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  const loadFgsData = useCallback(
+    async (q: string, status: "all" | "allocated" | "excess") => {
+      setLoading(true);
+      try {
+        const params = new URLSearchParams();
+        if (q.trim()) params.set("q", q.trim());
+        if (status !== "all") params.set("status", status);
+        const res = await fetch(`/api/fgs?${params.toString()}`, {
+          cache: "no-store",
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Failed to load FGS data");
+        setScans(data.scans || []);
+        setOrderSummary(data.orderSummary || []);
+        setTotals(
+          data.totals || { totalScanned: 0, totalAllocated: 0, totalExcess: 0 }
+        );
+      } catch (err) {
+        setErrorMsg(
+          err instanceof Error ? err.message : "Failed to load FGS data"
+        );
+      } finally {
+        setLoading(false);
+      }
+    },
+    []
+  );
 
   useEffect(() => {
     const timer = setTimeout(() => {
-      loadFgsData(searchQuery);
+      loadFgsData(searchQuery, statusFilter);
     }, 150);
     return () => clearTimeout(timer);
-  }, [searchQuery, loadFgsData]);
+  }, [searchQuery, statusFilter, loadFgsData]);
 
   async function submitBarcodes(barcodesPayload: string) {
     if (!barcodesPayload.trim()) return;
@@ -137,7 +144,7 @@ export default function FgsTab({ onFgsChanged }: FgsTabProps) {
       if (!res.ok) throw new Error(data.error || "Scan failed");
 
       setOutcomes(data.outcomes || []);
-      await loadFgsData(searchQuery);
+      await loadFgsData(searchQuery, statusFilter);
       onFgsChanged?.();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Scan failed");
@@ -170,7 +177,7 @@ export default function FgsTab({ onFgsChanged }: FgsTabProps) {
         { method: "DELETE" }
       );
       if (!res.ok) return;
-      await loadFgsData(searchQuery);
+      await loadFgsData(searchQuery, statusFilter);
       onFgsChanged?.();
     } catch (err) {
       console.error(err);
@@ -183,7 +190,7 @@ export default function FgsTab({ onFgsChanged }: FgsTabProps) {
       const res = await fetch("/api/fgs?all=true", { method: "DELETE" });
       if (!res.ok) return;
       setOutcomes([]);
-      await loadFgsData(searchQuery);
+      await loadFgsData(searchQuery, statusFilter);
       onFgsChanged?.();
     } catch (err) {
       console.error(err);
@@ -402,32 +409,159 @@ export default function FgsTab({ onFgsChanged }: FgsTabProps) {
 
         {/* Summary Stats */}
         <div className="lg:col-span-4 grid grid-cols-3 lg:grid-cols-1 gap-3">
-          <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-sm">
+          <button
+            type="button"
+            onClick={() => setStatusFilter("all")}
+            className={`text-left rounded-2xl border p-4 shadow-sm transition-all cursor-pointer ${
+              statusFilter === "all"
+                ? "border-indigo-400 dark:border-indigo-500 ring-2 ring-indigo-500/20 bg-white dark:bg-slate-900"
+                : "border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-slate-300 dark:hover:border-slate-700"
+            }`}
+          >
             <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
               Total FGS Scanned
             </div>
             <div className="mt-1 text-2xl font-bold text-slate-900 dark:text-white tabular-nums">
               {fmtNum(totals.totalScanned)}
             </div>
-          </div>
-          <div className="rounded-2xl border border-emerald-200/80 dark:border-emerald-900/50 bg-emerald-50/70 dark:bg-emerald-950/30 p-4 shadow-sm">
-            <div className="text-xs font-medium text-emerald-700 dark:text-emerald-400">
-              Allocated to Live Orders
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              setStatusFilter((prev) =>
+                prev === "allocated" ? "all" : "allocated"
+              )
+            }
+            className={`text-left rounded-2xl border p-4 shadow-sm transition-all cursor-pointer ${
+              statusFilter === "allocated"
+                ? "border-emerald-400 dark:border-emerald-500 ring-2 ring-emerald-500/25 bg-emerald-50 dark:bg-emerald-950/50"
+                : "border-emerald-200/80 dark:border-emerald-900/50 bg-emerald-50/70 dark:bg-emerald-950/30 hover:border-emerald-300 dark:hover:border-emerald-700"
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-medium text-emerald-700 dark:text-emerald-400">
+                Allocated to Live Orders
+              </span>
+              <span className="text-[10px] font-semibold text-emerald-600/80 dark:text-emerald-400/80">
+                {statusFilter === "allocated" ? "Filtered" : "Click to filter"}
+              </span>
             </div>
             <div className="mt-1 text-2xl font-bold text-emerald-800 dark:text-emerald-300 tabular-nums">
               {fmtNum(totals.totalAllocated)}
             </div>
-          </div>
-          <div className="rounded-2xl border border-amber-200/80 dark:border-amber-900/50 bg-amber-50/70 dark:bg-amber-950/30 p-4 shadow-sm">
-            <div className="text-xs font-medium text-amber-700 dark:text-amber-400">
-              Excess / No Open Order
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              setStatusFilter((prev) => (prev === "excess" ? "all" : "excess"))
+            }
+            className={`text-left rounded-2xl border p-4 shadow-sm transition-all cursor-pointer ${
+              statusFilter === "excess"
+                ? "border-amber-400 dark:border-amber-500 ring-2 ring-amber-500/30 bg-amber-50 dark:bg-amber-950/60"
+                : "border-amber-200/80 dark:border-amber-900/50 bg-amber-50/70 dark:bg-amber-950/30 hover:border-amber-300 dark:hover:border-amber-700"
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-medium text-amber-700 dark:text-amber-400">
+                Excess / No Open Order
+              </span>
+              <span className="text-[10px] font-semibold text-amber-700/80 dark:text-amber-400/80">
+                {statusFilter === "excess" ? "Showing below" : "Click to view"}
+              </span>
             </div>
             <div className="mt-1 text-2xl font-bold text-amber-800 dark:text-amber-300 tabular-nums">
               {fmtNum(totals.totalExcess)}
             </div>
-          </div>
+          </button>
         </div>
       </div>
+
+      {/* Dedicated Excess / No Open Order Barcodes Panel when Excess card is clicked */}
+      {statusFilter === "excess" && (
+        <div className="rounded-2xl border border-amber-300/80 dark:border-amber-800/70 bg-white dark:bg-slate-900 overflow-hidden shadow-sm">
+          <div className="border-b border-amber-200/70 dark:border-slate-800 bg-amber-50/80 dark:bg-amber-950/40 px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+              <h3 className="text-xs font-bold uppercase tracking-wider text-amber-900 dark:text-amber-200">
+                Excess / No Open Order Barcodes ({scans.length})
+              </h3>
+            </div>
+            <button
+              type="button"
+              onClick={() => setStatusFilter("all")}
+              className="rounded-lg border border-amber-300 dark:border-amber-700 bg-white dark:bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-amber-900 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-slate-800 cursor-pointer"
+            >
+              Close / Show All
+            </button>
+          </div>
+          <div className="overflow-x-auto max-h-80">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 uppercase text-[11px] sticky top-0">
+                <tr>
+                  <th className="px-3 py-2.5">Barcode</th>
+                  <th className="px-3 py-2.5">PID2</th>
+                  <th className="px-3 py-2.5">Tyre name</th>
+                  <th className="px-3 py-2.5">Scanned At</th>
+                  <th className="px-3 py-2.5 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {loading ? (
+                  <tr>
+                    <td
+                      colSpan={5}
+                      className="px-4 py-6 text-center text-slate-500 dark:text-slate-400"
+                    >
+                      Loading excess barcodes...
+                    </td>
+                  </tr>
+                ) : scans.length === 0 ? (
+                  <tr>
+                    <td
+                      colSpan={5}
+                      className="px-4 py-6 text-center text-slate-500 dark:text-slate-400"
+                    >
+                      No Excess / No Open Order barcodes found.
+                    </td>
+                  </tr>
+                ) : (
+                  scans.map((s) => (
+                    <tr
+                      key={`excess-${s.barcode}`}
+                      className="hover:bg-amber-50/40 dark:hover:bg-amber-950/20"
+                    >
+                      <td className="px-3 py-2 font-mono font-semibold text-slate-900 dark:text-white whitespace-nowrap">
+                        {s.barcode}
+                      </td>
+                      <td className="px-3 py-2 font-mono font-semibold text-amber-700 dark:text-amber-300 whitespace-nowrap">
+                        {s.pid2}
+                      </td>
+                      <td className="px-3 py-2 text-slate-700 dark:text-slate-300">
+                        {s.tyreName}
+                      </td>
+                      <td className="px-3 py-2 text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                        {new Date(s.scannedAt).toLocaleString()}
+                      </td>
+                      <td className="px-3 py-2 text-right">
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteBarcode(s.barcode)}
+                          title="Remove scan"
+                          className="inline-flex items-center rounded p-1 text-slate-400 hover:bg-red-50 dark:hover:bg-red-950/50 hover:text-red-600 dark:hover:text-red-400 cursor-pointer"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       {/* Filter Bar */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 shadow-sm">
@@ -596,10 +730,24 @@ export default function FgsTab({ onFgsChanged }: FgsTabProps) {
 
       {/* Scanned Barcodes Log */}
       <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden shadow-sm">
-        <div className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/80 px-4 py-3 flex items-center justify-between">
+        <div className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/80 px-4 py-3 flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-200">
             Scanned Barcodes Log ({scans.length})
+            {statusFilter !== "all" && (
+              <span className="ml-2 rounded-full bg-indigo-100 dark:bg-indigo-950 px-2 py-0.5 text-[10px] font-bold text-indigo-700 dark:text-indigo-300">
+                {statusFilter.toUpperCase()} ONLY
+              </span>
+            )}
           </h3>
+          {statusFilter !== "all" && (
+            <button
+              type="button"
+              onClick={() => setStatusFilter("all")}
+              className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+            >
+              Show all scans
+            </button>
+          )}
         </div>
         <div className="overflow-x-auto max-h-96">
           <table className="w-full text-left text-xs">

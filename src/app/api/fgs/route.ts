@@ -30,8 +30,12 @@ export async function GET(req: NextRequest) {
     const db = await getDb();
     const { searchParams } = new URL(req.url);
     const q = (searchParams.get("q") || "").trim();
+    const status = (searchParams.get("status") || "").trim();
 
     const filter: Record<string, unknown> = {};
+    if (status === "allocated" || status === "excess") {
+      filter.status = status;
+    }
     if (q) {
       const escaped = q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
       filter.$or = [
@@ -43,13 +47,15 @@ export async function GET(req: NextRequest) {
       ];
     }
 
+    const scanLimit = status === "excess" || status === "allocated" ? 1000 : 300;
+
     const [scans, orders, counts, totalScanned, totalAllocated, totalExcess] =
       await Promise.all([
         db
           .collection("fgs_scans")
           .find(filter, { projection: { _id: 0 } })
           .sort({ scannedAt: -1 })
-          .limit(300)
+          .limit(scanLimit)
           .toArray(),
         db
           .collection("orders")
