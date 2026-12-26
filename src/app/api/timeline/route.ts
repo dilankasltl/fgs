@@ -5,6 +5,7 @@ import {
   FgsScanRecord,
   getFgsCountsByOrderAndPid,
 } from "@/lib/fgsAllocator";
+import { getSessionUser } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
 
@@ -60,6 +61,14 @@ function pad2(n: number): string {
 
 export async function GET(req: NextRequest) {
   try {
+    const session = await getSessionUser();
+    if (!session) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+    if (!session.permissions.canViewFgs) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
+
     const db = await getDb();
     const { searchParams } = new URL(req.url);
     const { today, currentMonth } = getCurrentColomboDate();

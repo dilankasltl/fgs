@@ -21,10 +21,17 @@ import {
   LogOut,
   Clock,
   Printer,
+  Users,
+  ShieldCheck,
 } from "lucide-react";
 import FgsTab from "@/components/FgsTab";
 import TimeLineTab from "@/components/TimeLineTab";
 import OutTab from "@/components/OutTab";
+import UsersTab from "@/components/UsersTab";
+import LoginScreen, {
+  ClientPermissions,
+  ClientUser,
+} from "@/components/LoginScreen";
 
 interface SyncMeta {
   liveMonth: string;
@@ -94,8 +101,11 @@ function renderStatusCell(val: string | number | undefined | null) {
 
 export default function Dashboard() {
   const [theme, setTheme] = useState<"light" | "dark">("dark");
+  const [authChecked, setAuthChecked] = useState(false);
+  const [currentUser, setCurrentUser] = useState<ClientUser | null>(null);
+  const [permissions, setPermissions] = useState<ClientPermissions | null>(null);
   const [activeTab, setActiveTab] = useState<
-    "balance" | "orders" | "fgs" | "timeline" | "out"
+    "balance" | "orders" | "fgs" | "timeline" | "out" | "users"
   >("balance");
   const [meta, setMeta] = useState<SyncMeta | null>(null);
 
@@ -151,6 +161,40 @@ export default function Dashboard() {
     setTheme(next);
     localStorage.setItem("fgs-theme", next);
     document.documentElement.classList.toggle("dark", next === "dark");
+  }
+
+  // Check authentication session on mount
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const res = await fetch("/api/auth/me", { cache: "no-store" });
+        if (res.ok) {
+          const data = await res.json();
+          if (active && data.authenticated) {
+            setCurrentUser(data.user);
+            setPermissions(data.permissions);
+          }
+        }
+      } catch {
+        // not signed in
+      } finally {
+        if (active) setAuthChecked(true);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  async function handleLogout() {
+    await fetch("/api/auth/logout", { method: "POST" });
+    setCurrentUser(null);
+    setPermissions(null);
+    setActiveTab("balance");
+    setOrders([]);
+    setTyres([]);
+    setSyncStatus(null);
   }
 
   const fetchOutBadge = useCallback(async () => {
@@ -237,22 +281,27 @@ export default function Dashboard() {
   }, []);
 
   useEffect(() => {
-    fetchOrders();
-    fetchOutBadge();
-  }, [fetchOrders, fetchOutBadge]);
+    if (!currentUser || !permissions) return;
+    if (permissions.canViewFgs) {
+      fetchOrders();
+      fetchOutBadge();
+    }
+  }, [currentUser, permissions, fetchOrders, fetchOutBadge]);
 
   useEffect(() => {
+    if (!currentUser || !permissions?.canViewFgs) return;
     if (activeTab === "orders" && orders.length === 0 && !loadingOrders) {
       fetchOrders();
     }
-  }, [activeTab, orders.length, loadingOrders, fetchOrders]);
+  }, [activeTab, currentUser, permissions, orders.length, loadingOrders, fetchOrders]);
 
   useEffect(() => {
+    if (!currentUser) return;
     const timer = setTimeout(() => {
       fetchBalance(balancePage, balanceSearch, onlyActiveTyres);
     }, 200);
     return () => clearTimeout(timer);
-  }, [balancePage, balanceSearch, onlyActiveTyres, fetchBalance]);
+  }, [currentUser, balancePage, balanceSearch, onlyActiveTyres, fetchBalance]);
 
   async function handleSync(e?: React.FormEvent) {
     if (e) e.preventDefault();
@@ -282,7 +331,7 @@ export default function Dashboard() {
       setSyncVersion((v) => v + 1);
       await Promise.all([
         fetchBalance(1, balanceSearch, onlyActiveTyres),
-        fetchOrders(),
+        ...(permissions?.canViewFgs ? [fetchOrders()] : []),
       ]);
     } catch (err) {
       setSyncStatus({
@@ -333,15 +382,41 @@ export default function Dashboard() {
     [orders]
   );
 
+  if (!authChecked) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-100 dark:bg-slate-950 text-slate-600 dark:text-slate-300 text-sm">
+        Loading SUN-TWS Portal...
+      </div>
+    );
+  }
+
+  if (!currentUser || !permissions) {
+    return (
+      <LoginScreen
+        theme={theme}
+        onToggleTheme={applyTheme}
+        onLoginSuccess={(user, perms) => {
+          setCurrentUser(user);
+          setPermissions(perms);
+          setActiveTab("balance");
+        }}
+      />
+    );
+  }
+
   return (
     <div className="min-h-screen bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors">
       {/* Top Bar */}
       <header className="no-print sticky top-0 z-30 border-b border-slate-200/80 dark:border-slate-800 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md">
-        <div className="mx-auto max-w-[1600px] px-4 py-3.5 sm:px-6">
+        <div className="mx-auto max-w-[1600px] px-4 py-3 sm:px-6">
           <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
             <div className="flex flex-wrap items-center gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-600 via-blue-600 to-cyan-500 text-white font-extrabold text-sm shadow-sm">
-                FGS
+              <div className="rounded-xl bg-white px-2.5 py-1.5 shadow-xs ring-1 ring-slate-200/80">
+                <img
+                  src="/sun-tws-logo.jpg"
+                  alt="SUN-TWS"
+                  className="h-7 w-auto object-contain"
+                />
               </div>
               <div>
                 <div className="flex items-center gap-2.5">
@@ -372,30 +447,32 @@ export default function Dashboard() {
               </div>
             </div>
 
-            {/* Sync Form + Prominent Light/Dark Mode Switch */}
-            <div className="flex flex-1 flex-wrap max-w-3xl items-center gap-2.5 justify-end">
-              <form
-                onSubmit={handleSync}
-                className="flex flex-1 min-w-[260px] items-center gap-2"
-              >
-                <input
-                  type="url"
-                  value={dropboxUrl}
-                  onChange={(e) => setDropboxUrl(e.target.value)}
-                  placeholder="Dropbox Excel link (uses default .env DROPBOX_URL if blank)"
-                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3.5 py-2 text-xs text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-indigo-500 focus:bg-white dark:focus:bg-slate-900 focus:outline-none"
-                />
-                <button
-                  type="submit"
-                  disabled={syncing}
-                  className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-gradient-to-r from-indigo-600 to-blue-600 px-4 py-2 text-xs font-semibold text-white shadow-sm hover:from-indigo-500 hover:to-blue-500 disabled:opacity-60 cursor-pointer transition-all"
+            {/* Sync Form (if allowed) + User Pill + Light/Dark Mode Switch */}
+            <div className="flex flex-1 flex-wrap max-w-4xl items-center gap-2.5 justify-end">
+              {permissions.canSync && (
+                <form
+                  onSubmit={handleSync}
+                  className="flex flex-1 min-w-[240px] items-center gap-2"
                 >
-                  <RefreshCw
-                    className={`h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`}
+                  <input
+                    type="url"
+                    value={dropboxUrl}
+                    onChange={(e) => setDropboxUrl(e.target.value)}
+                    placeholder="Dropbox Excel link (uses default .env DROPBOX_URL if blank)"
+                    className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3.5 py-2 text-xs text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-indigo-500 focus:bg-white dark:focus:bg-slate-900 focus:outline-none"
                   />
-                  {syncing ? "Syncing..." : "Sync Dropbox"}
-                </button>
-              </form>
+                  <button
+                    type="submit"
+                    disabled={syncing}
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-gradient-to-r from-indigo-600 to-blue-600 px-4 py-2 text-xs font-semibold text-white shadow-sm hover:from-indigo-500 hover:to-blue-500 disabled:opacity-60 cursor-pointer transition-all"
+                  >
+                    <RefreshCw
+                      className={`h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`}
+                    />
+                    {syncing ? "Syncing..." : "Sync Dropbox"}
+                  </button>
+                </form>
+              )}
 
               {/* Labeled Light / Dark Mode Switcher */}
               <div className="inline-flex items-center rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 p-0.5 text-xs font-semibold">
@@ -422,6 +499,28 @@ export default function Dashboard() {
                 >
                   <Moon className="h-3.5 w-3.5" />
                   Dark
+                </button>
+              </div>
+
+              {/* Current User & Sign Out */}
+              <div className="inline-flex items-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 px-3 py-1.5 text-xs">
+                <div className="leading-tight">
+                  <div className="font-bold text-slate-900 dark:text-white">
+                    {currentUser.fullName}
+                  </div>
+                  <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                    {currentUser.department}
+                    {currentUser.readOnly ? " · View Only" : ""}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  title="Sign out"
+                  className="ml-1 inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-red-50 dark:hover:bg-red-950/50 hover:text-red-600 dark:hover:text-red-300 cursor-pointer transition-colors"
+                >
+                  <LogOut className="h-3 w-3" />
+                  Logout
                 </button>
               </div>
             </div>
@@ -470,6 +569,8 @@ export default function Dashboard() {
               ) : null}
             </button>
 
+            {permissions.canViewFgs && (
+            <>
             <button
               type="button"
               onClick={() => setActiveTab("orders")}
@@ -559,13 +660,30 @@ export default function Dashboard() {
                 </span>
               )}
             </button>
+            </>
+            )}
+
+            {permissions.canManageUsers && (
+              <button
+                type="button"
+                onClick={() => setActiveTab("users")}
+                className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition-all cursor-pointer ${
+                  activeTab === "users"
+                    ? "bg-gradient-to-r from-slate-800 to-slate-900 dark:from-indigo-600 dark:to-violet-600 text-white shadow-sm"
+                    : "text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white"
+                }`}
+              >
+                <ShieldCheck className="h-4 w-4" />
+                Users
+              </button>
+            )}
           </div>
         </div>
       </header>
 
       <main className="mx-auto max-w-[1600px] px-4 py-5 sm:px-6 space-y-5">
         {/* Top KPI Cards */}
-        {meta && (
+        {meta && permissions.canViewFgs && (
           <div className="no-print grid grid-cols-2 gap-3 lg:grid-cols-4">
             <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-sm flex items-center justify-between">
               <div>
@@ -625,7 +743,7 @@ export default function Dashboard() {
           </div>
         )}
 
-        {!meta && !loadingBalance && !loadingOrders && (
+        {!meta && !loadingBalance && !loadingOrders && permissions.canSync && (
           <div className="rounded-2xl border border-amber-200 dark:border-amber-800/60 bg-amber-50 dark:bg-amber-950/40 p-4 text-sm text-amber-900 dark:text-amber-200 flex items-center justify-between gap-4">
             <div>
               <p className="font-semibold">No data synced to MongoDB yet.</p>
@@ -821,7 +939,7 @@ export default function Dashboard() {
         )}
 
         {/* TAB 2: ORDER NAMES (LIVE MONTH) */}
-        {activeTab === "orders" && (
+        {activeTab === "orders" && permissions.canViewFgs && (
           <section className="space-y-4">
             {ordersError && (
               <div className="flex items-center justify-between gap-3 rounded-2xl border border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-950/40 px-4 py-3 text-xs text-red-800 dark:text-red-200">
@@ -1043,9 +1161,11 @@ export default function Dashboard() {
                           <h3 className="mt-2 text-base font-bold text-slate-900 dark:text-white">
                             {selectedOrder.orderName}
                           </h3>
-                          <p className="hidden print-only text-[11px] text-slate-600 mt-0.5">
-                            Printed: {new Date().toLocaleString()}
-                          </p>
+                          <div className="hidden print-only items-center justify-between mt-1">
+                            <p className="text-[11px] text-slate-600">
+                              SUN-TWS &middot; Printed: {new Date().toLocaleString()}
+                            </p>
+                          </div>
                         </div>
 
                         {/* Highlighted KPI Pills + Print Order Button */}
@@ -1218,9 +1338,10 @@ export default function Dashboard() {
         )}
 
         {/* TAB 3: FGS SCANNING */}
-        {activeTab === "fgs" && (
+        {activeTab === "fgs" && permissions.canViewFgs && (
           <FgsTab
             refreshKey={syncVersion}
+            readOnly={!permissions.canEditFgs}
             onFgsChanged={() => {
               fetchOrders();
               fetchOutBadge();
@@ -1229,10 +1350,20 @@ export default function Dashboard() {
         )}
 
         {/* TAB 4: TIME LINE */}
-        {activeTab === "timeline" && <TimeLineTab />}
+        {activeTab === "timeline" && permissions.canViewFgs && <TimeLineTab />}
 
         {/* TAB 5: OUT SCANNING */}
-        {activeTab === "out" && <OutTab onOutChanged={fetchOutBadge} />}
+        {activeTab === "out" && permissions.canViewFgs && (
+          <OutTab
+            readOnly={!permissions.canEditFgs}
+            onOutChanged={fetchOutBadge}
+          />
+        )}
+
+        {/* TAB 6: ADMIN USER MANAGEMENT */}
+        {activeTab === "users" && permissions.canManageUsers && (
+          <UsersTab currentUsername={currentUser.username} />
+        )}
       </main>
     </div>
   );

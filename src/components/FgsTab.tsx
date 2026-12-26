@@ -66,6 +66,7 @@ interface ScanOutcome {
 interface FgsTabProps {
   onFgsChanged?: () => void;
   refreshKey?: number;
+  readOnly?: boolean;
 }
 
 function fmtNum(n: number | undefined | null): string {
@@ -73,7 +74,11 @@ function fmtNum(n: number | undefined | null): string {
   return Number(n).toLocaleString();
 }
 
-export default function FgsTab({ onFgsChanged, refreshKey }: FgsTabProps) {
+export default function FgsTab({
+  onFgsChanged,
+  refreshKey,
+  readOnly = false,
+}: FgsTabProps) {
   const [scanMode, setScanMode] = useState<"single" | "multi">("single");
   const [singleInput, setSingleInput] = useState("");
   const [multiInput, setMultiInput] = useState("");
@@ -257,6 +262,7 @@ export default function FgsTab({ onFgsChanged, refreshKey }: FgsTabProps) {
               </div>
             </div>
 
+            {!readOnly && (
             <div className="inline-flex rounded-xl bg-slate-100 dark:bg-slate-800 p-1 text-xs font-medium">
               <button
                 type="button"
@@ -281,9 +287,14 @@ export default function FgsTab({ onFgsChanged, refreshKey }: FgsTabProps) {
                 Multiple / Bulk Scan
               </button>
             </div>
+            )}
           </div>
 
-          {scanMode === "single" ? (
+          {readOnly ? (
+            <div className="mt-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 px-4 py-3 text-xs text-slate-600 dark:text-slate-300">
+              View-only access: you can inspect all live FGS allocations, Excess barcodes, and scan logs below.
+            </div>
+          ) : scanMode === "single" ? (
             <form onSubmit={handleSingleSubmit} className="mt-4 space-y-2.5">
               <div className="flex flex-col gap-2.5 sm:flex-row">
                 <input
@@ -510,7 +521,7 @@ export default function FgsTab({ onFgsChanged, refreshKey }: FgsTabProps) {
                   <th className="px-3 py-2.5">PID2</th>
                   <th className="px-3 py-2.5">Tyre name</th>
                   <th className="px-3 py-2.5">Scanned At</th>
-                  <th className="px-3 py-2.5 text-right">Action</th>
+                  {!readOnly && <th className="px-3 py-2.5 text-right">Action</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -550,6 +561,7 @@ export default function FgsTab({ onFgsChanged, refreshKey }: FgsTabProps) {
                       <td className="px-3 py-2 text-slate-500 dark:text-slate-400 whitespace-nowrap">
                         {new Date(s.scannedAt).toLocaleString()}
                       </td>
+                      {!readOnly && (
                       <td className="px-3 py-2 text-right">
                         <button
                           type="button"
@@ -560,6 +572,7 @@ export default function FgsTab({ onFgsChanged, refreshKey }: FgsTabProps) {
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
                       </td>
+                      )}
                     </tr>
                   ))
                 )}
@@ -592,7 +605,7 @@ export default function FgsTab({ onFgsChanged, refreshKey }: FgsTabProps) {
             />
             Show orders with FGS stock only
           </label>
-          {totals.totalScanned > 0 && (
+          {!readOnly && totals.totalScanned > 0 && (
             <button
               type="button"
               onClick={handleClearAll}
@@ -765,7 +778,7 @@ export default function FgsTab({ onFgsChanged, refreshKey }: FgsTabProps) {
                 <th className="px-3 py-2.5">Work Order Name</th>
                 <th className="px-3 py-2.5">Status</th>
                 <th className="px-3 py-2.5">Scanned At</th>
-                <th className="px-3 py-2.5 text-right">Action</th>
+                {!readOnly && <th className="px-3 py-2.5 text-right">Action</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -823,6 +836,7 @@ export default function FgsTab({ onFgsChanged, refreshKey }: FgsTabProps) {
                     <td className="px-3 py-2 text-slate-500 dark:text-slate-400 whitespace-nowrap">
                       {new Date(s.scannedAt).toLocaleString()}
                     </td>
+                    {!readOnly && (
                     <td className="px-3 py-2 text-right">
                       <button
                         type="button"
@@ -833,6 +847,7 @@ export default function FgsTab({ onFgsChanged, refreshKey }: FgsTabProps) {
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
                     </td>
+                    )}
                   </tr>
                 ))
               )}

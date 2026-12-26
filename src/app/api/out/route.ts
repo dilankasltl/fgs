@@ -5,6 +5,7 @@ import {
   extractPid2FromBarcode,
   parseBarcodeInput,
 } from "@/lib/fgsAllocator";
+import { getSessionUser } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
 
@@ -27,6 +28,14 @@ export interface OutScanOutcome {
 
 export async function GET(req: NextRequest) {
   try {
+    const session = await getSessionUser();
+    if (!session) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+    if (!session.permissions.canViewFgs) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
+
     const db = await getDb();
     const { searchParams } = new URL(req.url);
     const q = (searchParams.get("q") || "").trim();
@@ -102,6 +111,17 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
+    const session = await getSessionUser();
+    if (!session) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+    if (!session.permissions.canEditFgs) {
+      return NextResponse.json(
+        { error: "Read-only access: OUT scanning is disabled for your account." },
+        { status: 403 }
+      );
+    }
+
     const body = await req.json().catch(() => ({}));
     const rawInput = body?.barcodes ?? body?.barcode ?? "";
     const barcodes = parseBarcodeInput(rawInput);
@@ -216,6 +236,17 @@ export async function POST(req: NextRequest) {
 
 export async function DELETE(req: NextRequest) {
   try {
+    const session = await getSessionUser();
+    if (!session) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+    if (!session.permissions.canEditFgs) {
+      return NextResponse.json(
+        { error: "Read-only access: deleting OUT scans is disabled for your account." },
+        { status: 403 }
+      );
+    }
+
     const db = await getDb();
     const { searchParams } = new URL(req.url);
     const barcode = searchParams.get("barcode");

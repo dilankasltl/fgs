@@ -40,6 +40,7 @@ interface OutScanOutcome {
 
 interface OutTabProps {
   onOutChanged?: () => void;
+  readOnly?: boolean;
 }
 
 function fmtNum(n: number | undefined | null): string {
@@ -47,7 +48,7 @@ function fmtNum(n: number | undefined | null): string {
   return Number(n).toLocaleString();
 }
 
-export default function OutTab({ onOutChanged }: OutTabProps) {
+export default function OutTab({ onOutChanged, readOnly = false }: OutTabProps) {
   const [scanMode, setScanMode] = useState<"single" | "multi">("single");
   const [singleInput, setSingleInput] = useState("");
   const [multiInput, setMultiInput] = useState("");
@@ -203,6 +204,7 @@ export default function OutTab({ onOutChanged }: OutTabProps) {
               </div>
             </div>
 
+            {!readOnly && (
             <div className="inline-flex rounded-xl bg-slate-100 dark:bg-slate-800 p-1 text-xs font-medium">
               <button
                 type="button"
@@ -227,9 +229,14 @@ export default function OutTab({ onOutChanged }: OutTabProps) {
                 Multiple / Bulk Scan
               </button>
             </div>
+            )}
           </div>
 
-          {scanMode === "single" ? (
+          {readOnly ? (
+            <div className="mt-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 px-4 py-3 text-xs text-slate-600 dark:text-slate-300">
+              View-only access: you can monitor Shop Floor OUT quantities, FGS INVERT flags, and scanned barcodes below.
+            </div>
+          ) : scanMode === "single" ? (
             <form onSubmit={handleSingleSubmit} className="mt-4 space-y-2.5">
               <div className="flex flex-col gap-2.5 sm:flex-row">
                 <input
@@ -398,7 +405,7 @@ export default function OutTab({ onOutChanged }: OutTabProps) {
             />
             Show FGS INVERT only
           </label>
-          {totals.totalOutQty > 0 && (
+          {!readOnly && totals.totalOutQty > 0 && (
             <button
               type="button"
               onClick={handleClearAll}
@@ -503,7 +510,7 @@ export default function OutTab({ onOutChanged }: OutTabProps) {
                 <th className="px-3 py-2.5">Tyre name</th>
                 <th className="px-3 py-2.5">Status</th>
                 <th className="px-3 py-2.5">Scanned At</th>
-                <th className="px-3 py-2.5 text-right">Action</th>
+                {!readOnly && <th className="px-3 py-2.5 text-right">Action</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -548,6 +555,7 @@ export default function OutTab({ onOutChanged }: OutTabProps) {
                     <td className="px-3 py-2 text-slate-500 dark:text-slate-400 whitespace-nowrap">
                       {new Date(s.scannedAt).toLocaleString()}
                     </td>
+                    {!readOnly && (
                     <td className="px-3 py-2 text-right">
                       <button
                         type="button"
@@ -558,6 +566,7 @@ export default function OutTab({ onOutChanged }: OutTabProps) {
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
                     </td>
+                    )}
                   </tr>
                 ))
               )}

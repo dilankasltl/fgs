@@ -180,16 +180,25 @@ export default function TimeLineTab() {
     <section className="space-y-5">
       {/* Print-Only Header */}
       <div className="hidden print-only border-b border-slate-300 pb-3 mb-4">
-        <h1 className="text-xl font-bold text-black">
-          FGS Time Line &amp; Shortage Summary Report
-        </h1>
-        <p className="text-xs text-slate-700 mt-1">
-          Live Month: {data?.liveMonth || "-"} ·{" "}
-          {viewMode === "daily"
-            ? `Date: ${selectedDate}`
-            : `Month: ${selectedMonth}`}{" "}
-          · Generated: {new Date().toLocaleString()} (Asia/Colombo)
-        </p>
+        <div className="flex items-center justify-between gap-4">
+          <div>
+            <h1 className="text-xl font-bold text-black">
+              FGS Time Line &amp; Balance Summary Report
+            </h1>
+            <p className="text-xs text-slate-700 mt-1">
+              Live Month: {data?.liveMonth || "-"} ·{" "}
+              {viewMode === "daily"
+                ? `Date: ${selectedDate}`
+                : `Month: ${selectedMonth}`}{" "}
+              · Generated: {new Date().toLocaleString()}
+            </p>
+          </div>
+          <img
+            src="/sun-tws-logo.jpg"
+            alt="SUN-TWS"
+            className="h-10 w-auto object-contain"
+          />
+        </div>
       </div>
 
       {/* Controls Bar */}

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getDb } from "@/lib/mongodb";
 import type { LiveOrder } from "@/lib/excelParser";
 import { getFgsCountsByOrderAndPid } from "@/lib/fgsAllocator";
+import { getSessionUser } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
 
@@ -24,6 +25,11 @@ function attachFgsToOrders(
 
 export async function GET(req: NextRequest) {
   try {
+    const session = await getSessionUser();
+    if (!session) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
     const db = await getDb();
     const { searchParams } = new URL(req.url);
     const view = searchParams.get("view") || "all";
@@ -33,6 +39,9 @@ export async function GET(req: NextRequest) {
       .findOne({ _id: "current" as unknown as never });
 
     if (view === "orders") {
+      if (!session.permissions.canViewFgs) {
+        return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+      }
       const [orders, counts] = await Promise.all([
         db
           .collection("orders")

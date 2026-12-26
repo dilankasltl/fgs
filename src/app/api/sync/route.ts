@@ -5,12 +5,24 @@ import {
   parseOrderBalanceBuffer,
 } from "@/lib/excelParser";
 import { reallocateAllScans } from "@/lib/fgsAllocator";
+import { getSessionUser } from "@/lib/auth";
 
 export const maxDuration = 60;
 export const dynamic = "force-dynamic";
 
 export async function POST(req: NextRequest) {
   try {
+    const session = await getSessionUser();
+    if (!session) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+    if (!session.permissions.canSync) {
+      return NextResponse.json(
+        { error: "You do not have permission to sync Dropbox." },
+        { status: 403 }
+      );
+    }
+
     const body = await req.json().catch(() => ({}));
     const rawUrl =
       (typeof body?.dropboxUrl === "string" && body.dropboxUrl.trim()) ||
