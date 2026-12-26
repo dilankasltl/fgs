@@ -60,7 +60,7 @@ export async function POST(req: NextRequest) {
       await ordersCol.insertMany(parsed.orders, { ordered: false });
     }
 
-    await reallocateAllScans(db);
+    const realloc = await reallocateAllScans(db);
 
     const syncedAt = new Date().toISOString();
     await metaCol.updateOne(
@@ -82,6 +82,9 @@ export async function POST(req: NextRequest) {
       liveMonth: parsed.liveMonth,
       totalTyres: parsed.totalTyres,
       totalLiveOrders: parsed.totalLiveOrders,
+      reallocatedFromExcess: realloc.newlyAllocatedFromExcess,
+      totalAllocated: realloc.totalAllocated,
+      totalExcess: realloc.totalExcess,
       syncedAt,
     });
   } catch (err) {

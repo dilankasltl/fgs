@@ -129,6 +129,9 @@ export async function POST(req: NextRequest) {
       pid2: extractPid2FromBarcode(barcode),
     }));
     const uniquePids = Array.from(new Set(extracted.map((e) => e.pid2)));
+    const pidQueryVariants = Array.from(
+      new Set([...uniquePids, ...uniquePids.map((p) => p.toLowerCase())])
+    );
 
     const [
       existingDocs,
@@ -145,7 +148,7 @@ export async function POST(req: NextRequest) {
         .toArray(),
       tyresCol
         .find(
-          { pid2: { $in: uniquePids } },
+          { pid2: { $in: pidQueryVariants } },
           { projection: { _id: 0, pid2: 1, tyreName: 1 } }
         )
         .toArray(),
@@ -226,7 +229,7 @@ export async function POST(req: NextRequest) {
       const isOutInvert = existingOutSet.has(item.barcode);
       const doc: FgsScanRecord = {
         barcode: item.barcode,
-        pid2: tyre.pid2,
+        pid2: tyre.pid2.trim().toUpperCase(),
         tyreName: tyre.tyreName,
         matchedOrderCol: assigned.matchedOrderCol,
         matchedOrderNo: assigned.matchedOrderNo,

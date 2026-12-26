@@ -98,7 +98,12 @@ export function assignSlotForPid(
  * Re-allocates all existing FGS scans in FIFO order against current live-month orders.
  * Called after Dropbox re-sync or scan deletion so counts remain consistent.
  */
-export async function reallocateAllScans(db: Db): Promise<void> {
+export async function reallocateAllScans(db: Db): Promise<{
+  totalScans: number;
+  totalAllocated: number;
+  totalExcess: number;
+  newlyAllocatedFromExcess: number;
+}> {
   const orders = (await db
     .collection("orders")
     .find({}, { projection: { _id: 0 } })
@@ -111,28 +116,46 @@ export async function reallocateAllScans(db: Db): Promise<void> {
     .sort({ scannedAt: 1, _id: 1 })
     .toArray()) as unknown as FgsScanRecord[];
 
-  if (scans.length === 0) return;
+  if (scans.length === 0) {
+    return {
+      totalScans: 0,
+      totalAllocated: 0,
+      totalExcess: 0,
+      newlyAllocatedFromExcess: 0,
+    };
+  }
 
   const slotMap = buildOrderSlotMap(orders);
-  const ops = scans.map((scan) => {
+  let totalAllocated = 0;
+  let totalExcess = 0;
+  let newlyAllocatedFromExcess = 0;
+
+  const bulkOps = scans.map((scan) => {
     const assigned = assignSlotForPid(slotMap, scan.pid2);
+    if (assigned.status === "allocated") {
+      totalAllocated += 1;
+      if (scan.status === "excess") {
+        newlyAllocatedFromExcess += 1;
+      }
+    } else {
+      totalExcess += 1;
+    }
     return {
       updateOne: {
         filter: { _id: scan._id },
-        $set: assigned,
+        update: { $set: assigned },
       },
     };
   });
 
-  // MongoDB bulkWrite requires { updateOne: { filter, update: { $set: ... } } }
-  const bulkOps = ops.map((op) => ({
-    updateOne: {
-      filter: op.updateOne.filter,
-      update: { $set: op.updateOne.$set },
-    },
-  }));
-
   await db.collection("fgs_scans").bulkWrite(bulkOps, { ordered: false });
+
+  return {
+    totalScans: scans.length,
+    totalAllocated,
+    totalExcess,
+    newlyAllocatedFromExcess,
+  };
 }
 
 export async function getFgsCountsByOrderAndPid(db: Db): Promise<{

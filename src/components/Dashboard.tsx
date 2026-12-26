@@ -102,6 +102,7 @@ export default function Dashboard() {
   // Sync state
   const [dropboxUrl, setDropboxUrl] = useState("");
   const [syncing, setSyncing] = useState(false);
+  const [syncVersion, setSyncVersion] = useState(0);
   const [syncStatus, setSyncStatus] = useState<{
     type: "success" | "error";
     message: string;
@@ -266,13 +267,19 @@ export default function Dashboard() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Sync failed");
 
+      const reallocMsg =
+        data.reallocatedFromExcess > 0
+          ? ` · Auto-allocated ${fmtNum(data.reallocatedFromExcess)} Excess tyres to open orders!`
+          : "";
+
       setSyncStatus({
         type: "success",
         message: `Synced ${fmtNum(data.totalTyres)} tyres & ${fmtNum(
           data.totalLiveOrders
-        )} live (${data.liveMonth}) orders.`,
+        )} live (${data.liveMonth}) orders${reallocMsg}`,
       });
       setBalancePage(1);
+      setSyncVersion((v) => v + 1);
       await Promise.all([
         fetchBalance(1, balanceSearch, onlyActiveTyres),
         fetchOrders(),
@@ -1213,6 +1220,7 @@ export default function Dashboard() {
         {/* TAB 3: FGS SCANNING */}
         {activeTab === "fgs" && (
           <FgsTab
+            refreshKey={syncVersion}
             onFgsChanged={() => {
               fetchOrders();
               fetchOutBadge();

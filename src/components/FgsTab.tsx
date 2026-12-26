@@ -65,6 +65,7 @@ interface ScanOutcome {
 
 interface FgsTabProps {
   onFgsChanged?: () => void;
+  refreshKey?: number;
 }
 
 function fmtNum(n: number | undefined | null): string {
@@ -72,7 +73,7 @@ function fmtNum(n: number | undefined | null): string {
   return Number(n).toLocaleString();
 }
 
-export default function FgsTab({ onFgsChanged }: FgsTabProps) {
+export default function FgsTab({ onFgsChanged, refreshKey }: FgsTabProps) {
   const [scanMode, setScanMode] = useState<"single" | "multi">("single");
   const [singleInput, setSingleInput] = useState("");
   const [multiInput, setMultiInput] = useState("");
@@ -128,7 +129,7 @@ export default function FgsTab({ onFgsChanged }: FgsTabProps) {
       loadFgsData(searchQuery, statusFilter);
     }, 150);
     return () => clearTimeout(timer);
-  }, [searchQuery, statusFilter, loadFgsData]);
+  }, [searchQuery, statusFilter, refreshKey, loadFgsData]);
 
   async function submitBarcodes(barcodesPayload: string) {
     if (!barcodesPayload.trim()) return;
@@ -484,9 +485,14 @@ export default function FgsTab({ onFgsChanged }: FgsTabProps) {
           <div className="border-b border-amber-200/70 dark:border-slate-800 bg-amber-50/80 dark:bg-amber-950/40 px-4 py-3 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400" />
-              <h3 className="text-xs font-bold uppercase tracking-wider text-amber-900 dark:text-amber-200">
-                Excess / No Open Order Barcodes ({scans.length})
-              </h3>
+              <div>
+                <h3 className="text-xs font-bold uppercase tracking-wider text-amber-900 dark:text-amber-200">
+                  Excess / No Open Order Barcodes ({scans.length})
+                </h3>
+                <p className="text-[11px] text-amber-700/90 dark:text-amber-300/80">
+                  Automatically allocates in FIFO order whenever a matching live order arrives on Dropbox Sync.
+                </p>
+              </div>
             </div>
             <button
               type="button"
