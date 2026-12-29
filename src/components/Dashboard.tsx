@@ -1529,10 +1529,18 @@ export default function Dashboard() {
 
         {/* TABS: SRT & POB MOULD CAPACITY (Planning / Admin / Dhammika) */}
         {activeTab === "srt_moulds" && permissions.canViewPlanning && (
-          <MouldCapacityTab category="srt" refreshKey={syncVersion} />
+          <MouldCapacityTab
+            category="srt"
+            canEdit={permissions.canEditPlanning}
+            refreshKey={syncVersion}
+          />
         )}
         {activeTab === "pob_moulds" && permissions.canViewPlanning && (
-          <MouldCapacityTab category="pob" refreshKey={syncVersion} />
+          <MouldCapacityTab
+            category="pob"
+            canEdit={permissions.canEditPlanning}
+            refreshKey={syncVersion}
+          />
         )}
 
         {/* TAB 6: ADMIN USER MANAGEMENT */}

@@ -9,6 +9,9 @@ import {
   ChevronDown,
   ChevronRight,
   RefreshCw,
+  Edit3,
+  Save,
+  X,
 } from "lucide-react";
 
 interface MouldItem {
@@ -29,37 +32,51 @@ interface MouldGroup {
   skuCount: number;
   totalReqPcs: number;
   thisMonthReqPcs: number;
+  mouldsAvailable: number;
+  perDayOutput: number;
+  totalOutput: number;
   items: MouldItem[];
 }
 
 interface MouldCapacityTabProps {
   category: "srt" | "pob";
+  canEdit?: boolean;
   refreshKey?: number;
 }
 
 function fmtNum(n: number | undefined | null): string {
   if (n === undefined || n === null) return "0";
-  return Number(n).toLocaleString();
+  return Number(n).toLocaleString(undefined, { maximumFractionDigits: 2 });
 }
 
 export default function MouldCapacityTab({
   category,
+  canEdit = false,
   refreshKey,
 }: MouldCapacityTabProps) {
   const titleLabel =
     category === "srt" ? "SRT MOULD CAPACITY" : "POB MOULD CAPACITY";
+
   const [moulds, setMoulds] = useState<MouldGroup[]>([]);
   const [totals, setTotals] = useState({
     totalMouldSizes: 0,
     activeMouldSizes: 0,
     totalReqPcs: 0,
     thisMonthReqPcs: 0,
+    totalMouldsAvailable: 0,
+    totalDailyOutput: 0,
   });
   const [searchQuery, setSearchQuery] = useState("");
   const [onlyRequired, setOnlyRequired] = useState(true);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [expandedMould, setExpandedMould] = useState<string | null>(null);
+
+  // Inline edit state for No of moulds available & Per Day 1 mould Output
+  const [editingMould, setEditingMould] = useState<string | null>(null);
+  const [editAvailable, setEditAvailable] = useState<string>("");
+  const [editPerDay, setEditPerDay] = useState<string>("");
+  const [savingEdit, setSavingEdit] = useState(false);
 
   const loadMoulds = useCallback(
     async (q: string, reqOnly: boolean) => {
@@ -86,6 +103,8 @@ export default function MouldCapacityTab({
             activeMouldSizes: 0,
             totalReqPcs: 0,
             thisMonthReqPcs: 0,
+            totalMouldsAvailable: 0,
+            totalDailyOutput: 0,
           }
         );
       } catch (err) {
@@ -101,11 +120,45 @@ export default function MouldCapacityTab({
 
   useEffect(() => {
     setExpandedMould(null);
+    setEditingMould(null);
     const timer = setTimeout(() => {
       loadMoulds(searchQuery, onlyRequired);
     }, 180);
     return () => clearTimeout(timer);
   }, [category, searchQuery, onlyRequired, refreshKey, loadMoulds]);
+
+  function startEdit(e: React.MouseEvent, m: MouldGroup) {
+    e.stopPropagation();
+    setEditingMould(m.mouldSize);
+    setEditAvailable(String(m.mouldsAvailable));
+    setEditPerDay(String(m.perDayOutput));
+  }
+
+  async function saveEdit(e: React.MouseEvent, mouldSize: string) {
+    e.stopPropagation();
+    setSavingEdit(true);
+    setErrorMsg(null);
+    try {
+      const res = await fetch("/api/mould-capacity", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mouldSize,
+          mouldsAvailable: Number(editAvailable),
+          perDayOutput: Number(editPerDay),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to save mould update");
+
+      setEditingMould(null);
+      await loadMoulds(searchQuery, onlyRequired);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Failed to save");
+    } finally {
+      setSavingEdit(false);
+    }
+  }
 
   return (
     <section className="space-y-4">
@@ -129,10 +182,10 @@ export default function MouldCapacityTab({
       </div>
 
       {/* KPI Strip */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
         <div className="print-reset rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-sm">
           <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-            Original Mould Sizes (Req &gt; 0 / Total)
+            Mould Sizes (Req &gt; 0 / Total)
           </p>
           <p className="mt-1 text-2xl font-bold text-slate-900 dark:text-white tabular-nums">
             {fmtNum(totals.activeMouldSizes)}{" "}
@@ -144,7 +197,7 @@ export default function MouldCapacityTab({
 
         <div className="print-reset rounded-2xl border border-indigo-200/80 dark:border-indigo-900/50 bg-indigo-50/70 dark:bg-indigo-950/30 p-4 shadow-sm">
           <p className="text-xs font-medium text-indigo-700 dark:text-indigo-300">
-            Total Req. Pcs (from Total Prod. Bal &lt; 0)
+            Total Req. Pcs
           </p>
           <p className="mt-1 text-2xl font-bold text-indigo-800 dark:text-indigo-200 tabular-nums">
             {fmtNum(totals.totalReqPcs)}
@@ -153,10 +206,28 @@ export default function MouldCapacityTab({
 
         <div className="print-reset rounded-2xl border border-emerald-200/80 dark:border-emerald-900/50 bg-emerald-50/70 dark:bg-emerald-950/30 p-4 shadow-sm">
           <p className="text-xs font-medium text-emerald-700 dark:text-emerald-300">
-            This Month Req. Pcs (from This Month Prod. Bal &lt; 0)
+            This Month Req. Pcs
           </p>
           <p className="mt-1 text-2xl font-bold text-emerald-800 dark:text-emerald-200 tabular-nums">
             {fmtNum(totals.thisMonthReqPcs)}
+          </p>
+        </div>
+
+        <div className="print-reset rounded-2xl border border-cyan-200/80 dark:border-cyan-900/50 bg-cyan-50/70 dark:bg-cyan-950/30 p-4 shadow-sm">
+          <p className="text-xs font-medium text-cyan-700 dark:text-cyan-300">
+            No of Moulds Available
+          </p>
+          <p className="mt-1 text-2xl font-bold text-cyan-800 dark:text-cyan-200 tabular-nums">
+            {fmtNum(totals.totalMouldsAvailable)}
+          </p>
+        </div>
+
+        <div className="print-reset rounded-2xl border border-amber-200/80 dark:border-amber-900/50 bg-amber-50/70 dark:bg-amber-950/30 p-4 shadow-sm">
+          <p className="text-xs font-medium text-amber-700 dark:text-amber-300">
+            Total Output / Day
+          </p>
+          <p className="mt-1 text-2xl font-bold text-amber-800 dark:text-amber-200 tabular-nums">
+            {fmtNum(totals.totalDailyOutput)}
           </p>
         </div>
       </div>
@@ -233,22 +304,36 @@ export default function MouldCapacityTab({
                 <th className="px-4 py-3 font-semibold">
                   Original Mould Size
                 </th>
-                <th className="px-4 py-3 font-semibold text-right whitespace-nowrap">
+                <th className="px-3 py-3 font-semibold text-right whitespace-nowrap">
                   SKUs
                 </th>
-                <th className="px-4 py-3 font-bold text-right whitespace-nowrap bg-indigo-100/80 dark:bg-indigo-950/70 text-indigo-900 dark:text-indigo-200">
+                <th className="px-3 py-3 font-bold text-right whitespace-nowrap bg-indigo-100/80 dark:bg-indigo-950/70 text-indigo-900 dark:text-indigo-200">
                   Total Req. Pcs
                 </th>
-                <th className="px-4 py-3 font-bold text-right whitespace-nowrap bg-emerald-100/80 dark:bg-emerald-950/70 text-emerald-900 dark:text-emerald-200">
+                <th className="px-3 py-3 font-bold text-right whitespace-nowrap bg-emerald-100/80 dark:bg-emerald-950/70 text-emerald-900 dark:text-emerald-200">
                   This Month Req. Pcs
                 </th>
+                <th className="px-3 py-3 font-bold text-right whitespace-nowrap bg-cyan-100/80 dark:bg-cyan-950/70 text-cyan-900 dark:text-cyan-200">
+                  No of Moulds Available
+                </th>
+                <th className="px-3 py-3 font-bold text-right whitespace-nowrap">
+                  Per Day 1 Mould Output
+                </th>
+                <th className="px-3 py-3 font-bold text-right whitespace-nowrap bg-amber-100/80 dark:bg-amber-950/70 text-amber-900 dark:text-amber-200">
+                  Total Output
+                </th>
+                {canEdit && (
+                  <th className="no-print px-3 py-3 font-semibold text-right whitespace-nowrap">
+                    Edit
+                  </th>
+                )}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
               {loading ? (
                 <tr>
                   <td
-                    colSpan={4}
+                    colSpan={canEdit ? 8 : 7}
                     className="px-4 py-12 text-center text-slate-500 dark:text-slate-400"
                   >
                     Loading Mould Capacity...
@@ -257,15 +342,24 @@ export default function MouldCapacityTab({
               ) : moulds.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={4}
+                    colSpan={canEdit ? 8 : 7}
                     className="px-4 py-12 text-center text-slate-500 dark:text-slate-400"
                   >
-                    No mould capacity rows found. (Try clicking Refresh Excel to sync column QP.)
+                    No mould capacity rows found.
                   </td>
                 </tr>
               ) : (
                 moulds.map((m) => {
                   const isOpen = expandedMould === m.mouldSize;
+                  const isEditing = editingMould === m.mouldSize;
+                  const previewTotal = isEditing
+                    ? Math.round(
+                        (Number(editAvailable) || 0) *
+                          (Number(editPerDay) || 0) *
+                          100
+                      ) / 100
+                    : m.totalOutput;
+
                   return (
                     <React.Fragment key={m.mouldSize}>
                       <tr
@@ -274,7 +368,7 @@ export default function MouldCapacityTab({
                         }
                         className="hover:bg-slate-50 dark:hover:bg-slate-800/50 cursor-pointer transition-colors"
                       >
-                        <td className="px-4 py-2.5 font-bold text-slate-900 dark:text-white">
+                        <td className="px-4 py-2.5 font-bold text-slate-900 dark:text-white whitespace-nowrap">
                           <div className="flex items-center gap-2">
                             {isOpen ? (
                               <ChevronDown className="no-print h-4 w-4 text-indigo-500 shrink-0" />
@@ -284,25 +378,112 @@ export default function MouldCapacityTab({
                             <span>{m.mouldSize}</span>
                           </div>
                         </td>
-                        <td className="px-4 py-2.5 text-right tabular-nums text-slate-500 dark:text-slate-400">
+                        <td className="px-3 py-2.5 text-right tabular-nums text-slate-500 dark:text-slate-400">
                           {m.skuCount}
                         </td>
-                        <td className="px-4 py-2.5 text-right tabular-nums bg-indigo-50/70 dark:bg-indigo-950/30">
+                        <td className="px-3 py-2.5 text-right tabular-nums bg-indigo-50/70 dark:bg-indigo-950/30">
                           <span className="inline-block rounded-md bg-indigo-600/10 dark:bg-indigo-500/20 px-2.5 py-0.5 font-extrabold text-indigo-700 dark:text-indigo-300">
                             {fmtNum(m.totalReqPcs)}
                           </span>
                         </td>
-                        <td className="px-4 py-2.5 text-right tabular-nums bg-emerald-50/70 dark:bg-emerald-950/30">
+                        <td className="px-3 py-2.5 text-right tabular-nums bg-emerald-50/70 dark:bg-emerald-950/30">
                           <span className="inline-block rounded-md bg-emerald-600/15 dark:bg-emerald-500/20 px-2.5 py-0.5 font-extrabold text-emerald-700 dark:text-emerald-300">
                             {fmtNum(m.thisMonthReqPcs)}
                           </span>
                         </td>
+
+                        {/* No of Moulds Available */}
+                        <td
+                          className="px-3 py-2.5 text-right tabular-nums bg-cyan-50/60 dark:bg-cyan-950/25"
+                          onClick={(e) => isEditing && e.stopPropagation()}
+                        >
+                          {isEditing ? (
+                            <input
+                              type="number"
+                              min={0}
+                              step="1"
+                              value={editAvailable}
+                              onChange={(e) => setEditAvailable(e.target.value)}
+                              className="w-20 rounded-lg border border-cyan-500 bg-white dark:bg-slate-950 px-2 py-1 text-right text-xs font-bold text-slate-900 dark:text-white focus:outline-none"
+                            />
+                          ) : (
+                            <span className="inline-block rounded-md bg-cyan-600/15 dark:bg-cyan-500/20 px-2.5 py-0.5 font-extrabold text-cyan-800 dark:text-cyan-300">
+                              {fmtNum(m.mouldsAvailable)}
+                            </span>
+                          )}
+                        </td>
+
+                        {/* Per Day 1 Mould Output */}
+                        <td
+                          className="px-3 py-2.5 text-right tabular-nums text-slate-800 dark:text-slate-200 font-semibold"
+                          onClick={(e) => isEditing && e.stopPropagation()}
+                        >
+                          {isEditing ? (
+                            <input
+                              type="number"
+                              min={0}
+                              step="0.5"
+                              value={editPerDay}
+                              onChange={(e) => setEditPerDay(e.target.value)}
+                              className="w-20 rounded-lg border border-indigo-500 bg-white dark:bg-slate-950 px-2 py-1 text-right text-xs font-bold text-slate-900 dark:text-white focus:outline-none"
+                            />
+                          ) : (
+                            fmtNum(m.perDayOutput)
+                          )}
+                        </td>
+
+                        {/* Total Output */}
+                        <td className="px-3 py-2.5 text-right tabular-nums bg-amber-50/70 dark:bg-amber-950/25">
+                          <span className="inline-block rounded-md bg-amber-600/15 dark:bg-amber-500/20 px-2.5 py-0.5 font-extrabold text-amber-800 dark:text-amber-300">
+                            {fmtNum(previewTotal)}
+                          </span>
+                        </td>
+
+                        {canEdit && (
+                          <td
+                            className="no-print px-3 py-2.5 text-right whitespace-nowrap"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            {isEditing ? (
+                              <div className="inline-flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  disabled={savingEdit}
+                                  onClick={(e) => saveEdit(e, m.mouldSize)}
+                                  title="Save"
+                                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2 py-1 text-[11px] font-semibold text-white hover:bg-emerald-500 cursor-pointer"
+                                >
+                                  <Save className="h-3 w-3" />
+                                  Save
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingMould(null)}
+                                  title="Cancel"
+                                  className="inline-flex items-center rounded-lg border border-slate-300 dark:border-slate-700 px-1.5 py-1 text-[11px] text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                                >
+                                  <X className="h-3 w-3" />
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={(e) => startEdit(e, m)}
+                                title="Edit moulds available / output"
+                                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer"
+                              >
+                                <Edit3 className="h-3 w-3" />
+                                Edit
+                              </button>
+                            )}
+                          </td>
+                        )}
                       </tr>
 
                       {isOpen && (
                         <tr>
                           <td
-                            colSpan={4}
+                            colSpan={canEdit ? 8 : 7}
                             className="bg-slate-50/80 dark:bg-slate-950/60 px-6 py-3"
                           >
                             <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
