@@ -12,6 +12,8 @@ export interface TyreBalanceRow {
   thisMonthReqPcs: number;
   availableStock: number;
   originalMouldSize: string;
+  curingTimeHours?: number;
+  greenTyreWeight?: number;
 }
 
 export interface OrderLineItem extends TyreBalanceRow {
@@ -372,6 +374,8 @@ export async function parseOrderBalanceBuffer(
   let colAvailStock = 14;
   let colThisMonthWeight = 16;
   let colOriginalMouldSize = 457; // QP
+  let colCuringTime = 468; // RA
+  let colGreenWeight = 469; // RB
 
   let liveMonth = "Nov";
   let orderEndCol = 300;
@@ -423,6 +427,8 @@ export async function parseOrderBalanceBuffer(
       ["Original mould size", "Ordinal mould size"],
       457
     );
+    colCuringTime = findHeaderCol(row7, ["C. TIME (HOURS)"], 468);
+    colGreenWeight = findHeaderCol(row7, ["Green tyre weight"], 469);
 
     liveMonth = toText(row4.get(colThisMonthProd)) || "Nov";
     const liveMonthLower = liveMonth.toLowerCase();
@@ -480,7 +486,9 @@ export async function parseOrderBalanceBuffer(
       colTotalReq,
       colThisMonthReq,
       colAvailStock,
-      colOriginalMouldSize
+      colOriginalMouldSize,
+      colCuringTime,
+      colGreenWeight
     );
     maxScanCol = maxNeeded;
     const mask = new Uint8Array(maxNeeded + 1);
@@ -494,6 +502,8 @@ export async function parseOrderBalanceBuffer(
     mask[colThisMonthReq] = 1;
     mask[colAvailStock] = 1;
     mask[colOriginalMouldSize] = 1;
+    mask[colCuringTime] = 1;
+    mask[colGreenWeight] = 1;
     for (const o of liveOrderMeta) {
       if (o.colIndex <= maxNeeded) mask[o.colIndex] = 1;
     }
@@ -520,6 +530,14 @@ export async function parseOrderBalanceBuffer(
     const tyreName = toText(rowMap.get(colTyreName));
     if (!pid2 && !tyreName) return;
 
+    const rawCuring = toNumber(rowMap.get(colCuringTime));
+    const curingTimeHours =
+      rawCuring > 0 && rawCuring < 1
+        ? Math.round(rawCuring * 24 * 100) / 100
+        : Math.round(rawCuring * 100) / 100;
+    const greenTyreWeight =
+      Math.round(toNumber(rowMap.get(colGreenWeight)) * 1000) / 1000;
+
     const tyreRow: TyreBalanceRow = {
       rowNum,
       pid2,
@@ -532,6 +550,8 @@ export async function parseOrderBalanceBuffer(
       thisMonthReqPcs: toNumber(rowMap.get(colThisMonthReq)),
       availableStock: toNumber(rowMap.get(colAvailStock)),
       originalMouldSize: toText(rowMap.get(colOriginalMouldSize)),
+      curingTimeHours,
+      greenTyreWeight,
     };
 
     tyres.push(tyreRow);

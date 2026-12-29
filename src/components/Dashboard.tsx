@@ -26,12 +26,14 @@ import {
   X,
   Lock,
   CalendarClock,
+  Activity,
 } from "lucide-react";
 import FgsTab from "@/components/FgsTab";
 import TimeLineTab from "@/components/TimeLineTab";
 import OutTab from "@/components/OutTab";
 import MouldCapacityTab from "@/components/MouldCapacityTab";
 import ShipmentDateTab from "@/components/ShipmentDateTab";
+import LivePlanTab from "@/components/LivePlanTab";
 import UsersTab from "@/components/UsersTab";
 import LoginScreen, {
   ClientPermissions,
@@ -115,6 +117,7 @@ export default function Dashboard() {
     | "pob_moulds"
     | "shipment_srt"
     | "shipment_pob"
+    | "live_plan"
     | "orders"
     | "fgs"
     | "timeline"
@@ -760,6 +763,18 @@ export default function Dashboard() {
                 >
                   <CalendarClock className="h-4 w-4" />
                   SHIPMENT DATE POB
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("live_plan")}
+                  className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition-all cursor-pointer ${
+                    activeTab === "live_plan"
+                      ? "bg-gradient-to-r from-emerald-600 to-teal-600 text-white shadow-sm"
+                      : "text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white"
+                  }`}
+                >
+                  <Activity className="h-4 w-4" />
+                  LIVE PLAN
                 </button>
               </>
             )}
@@ -1575,6 +1590,12 @@ export default function Dashboard() {
         )}
         {activeTab === "shipment_pob" && permissions.canViewPlanning && (
           <ShipmentDateTab category="pob" refreshKey={syncVersion} />
+        )}
+        {activeTab === "live_plan" && permissions.canViewPlanning && (
+          <LivePlanTab
+            canEdit={permissions.canEditPlanning}
+            refreshKey={syncVersion}
+          />
         )}
 
         {/* TAB 6: ADMIN USER MANAGEMENT */}
