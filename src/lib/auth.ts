@@ -35,6 +35,7 @@ export interface UserPermissions {
   canViewPlanning: boolean;
   canEditPlanning: boolean;
   canSync: boolean;
+  canChangeDropboxUrl: boolean;
   canManageUsers: boolean;
 }
 
@@ -86,6 +87,7 @@ export function getPermissionsForUser(user: SafeUser): UserPermissions {
       canViewPlanning: true,
       canEditPlanning: true,
       canSync: true,
+      canChangeDropboxUrl: true,
       canManageUsers: true,
     };
   }
@@ -97,6 +99,7 @@ export function getPermissionsForUser(user: SafeUser): UserPermissions {
       canViewPlanning: false,
       canEditPlanning: false,
       canSync: !user.readOnly,
+      canChangeDropboxUrl: false,
       canManageUsers: false,
     };
   }
@@ -107,7 +110,8 @@ export function getPermissionsForUser(user: SafeUser): UserPermissions {
       canEditFgs: false,
       canViewPlanning: true,
       canEditPlanning: !user.readOnly,
-      canSync: false,
+      canSync: !user.readOnly,
+      canChangeDropboxUrl: !user.readOnly,
       canManageUsers: false,
     };
   }
@@ -119,6 +123,7 @@ export function getPermissionsForUser(user: SafeUser): UserPermissions {
     canViewPlanning: true,
     canEditPlanning: !user.readOnly,
     canSync: !user.readOnly,
+    canChangeDropboxUrl: false,
     canManageUsers: false,
   };
 }

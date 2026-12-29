@@ -130,7 +130,21 @@ export async function reallocateAllScans(db: Db): Promise<{
   let totalExcess = 0;
   let newlyAllocatedFromExcess = 0;
 
-  const bulkOps = scans.map((scan) => {
+  const bulkOps: Array<{
+    updateOne: {
+      filter: { _id: ObjectId | undefined };
+      update: {
+        $set: {
+          matchedOrderCol: string | null;
+          matchedOrderNo: string;
+          matchedOrderName: string;
+          status: FgsScanStatus;
+        };
+      };
+    };
+  }> = [];
+
+  for (const scan of scans) {
     const assigned = assignSlotForPid(slotMap, scan.pid2);
     if (assigned.status === "allocated") {
       totalAllocated += 1;
@@ -140,15 +154,25 @@ export async function reallocateAllScans(db: Db): Promise<{
     } else {
       totalExcess += 1;
     }
-    return {
-      updateOne: {
-        filter: { _id: scan._id },
-        update: { $set: assigned },
-      },
-    };
-  });
 
-  await db.collection("fgs_scans").bulkWrite(bulkOps, { ordered: false });
+    if (
+      scan.matchedOrderCol !== assigned.matchedOrderCol ||
+      scan.matchedOrderNo !== assigned.matchedOrderNo ||
+      scan.matchedOrderName !== assigned.matchedOrderName ||
+      scan.status !== assigned.status
+    ) {
+      bulkOps.push({
+        updateOne: {
+          filter: { _id: scan._id },
+          update: { $set: assigned },
+        },
+      });
+    }
+  }
+
+  if (bulkOps.length > 0) {
+    await db.collection("fgs_scans").bulkWrite(bulkOps, { ordered: false });
+  }
 
   return {
     totalScans: scans.length,

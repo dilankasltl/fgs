@@ -303,19 +303,85 @@ export default function Dashboard() {
     return () => clearTimeout(timer);
   }, [currentUser, balancePage, balanceSearch, onlyActiveTyres, fetchBalance]);
 
+  const checkAutoSync = useCallback(async () => {
+    if (!currentUser) return;
+    try {
+      const res = await fetch("/api/sync", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ifChanged: true }),
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data.ok && !data.unchanged) {
+        const secs = data.durationMs
+          ? ` (${(data.durationMs / 1000).toFixed(1)}s)`
+          : "";
+        const reallocMsg =
+          data.reallocatedFromExcess > 0
+            ? ` · Auto-allocated ${fmtNum(data.reallocatedFromExcess)} Excess tyres!`
+            : "";
+        setSyncStatus({
+          type: "success",
+          message: `Auto-updated from Dropbox${secs}: ${fmtNum(
+            data.totalTyres
+          )} tyres & ${fmtNum(data.totalLiveOrders)} live (${
+            data.liveMonth
+          }) orders${reallocMsg}`,
+        });
+        setSyncVersion((v) => v + 1);
+        await Promise.all([
+          fetchBalance(balancePage, balanceSearch, onlyActiveTyres),
+          ...(permissions?.canViewFgs ? [fetchOrders()] : []),
+        ]);
+      }
+    } catch {
+      // silent background check
+    }
+  }, [
+    currentUser,
+    permissions,
+    balancePage,
+    balanceSearch,
+    onlyActiveTyres,
+    fetchBalance,
+    fetchOrders,
+  ]);
+
+  // Auto-check Dropbox for changes on login and every 3 minutes
+  useEffect(() => {
+    if (!currentUser) return;
+    const initTimer = setTimeout(() => {
+      checkAutoSync();
+    }, 1200);
+    const interval = setInterval(() => {
+      checkAutoSync();
+    }, 3 * 60 * 1000);
+    return () => {
+      clearTimeout(initTimer);
+      clearInterval(interval);
+    };
+  }, [currentUser, checkAutoSync]);
+
   async function handleSync(e?: React.FormEvent) {
     if (e) e.preventDefault();
     setSyncing(true);
     setSyncStatus(null);
     try {
+      const payload = permissions?.canChangeDropboxUrl
+        ? { dropboxUrl: dropboxUrl.trim() || undefined }
+        : {};
       const res = await fetch("/api/sync", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ dropboxUrl: dropboxUrl.trim() || undefined }),
+        body: JSON.stringify(payload),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Sync failed");
 
+      const secs = data.durationMs
+        ? ` in ${(data.durationMs / 1000).toFixed(1)}s`
+        : "";
       const reallocMsg =
         data.reallocatedFromExcess > 0
           ? ` · Auto-allocated ${fmtNum(data.reallocatedFromExcess)} Excess tyres to open orders!`
@@ -323,7 +389,7 @@ export default function Dashboard() {
 
       setSyncStatus({
         type: "success",
-        message: `Synced ${fmtNum(data.totalTyres)} tyres & ${fmtNum(
+        message: `Synced${secs}: ${fmtNum(data.totalTyres)} tyres & ${fmtNum(
           data.totalLiveOrders
         )} live (${data.liveMonth}) orders${reallocMsg}`,
       });
@@ -447,9 +513,9 @@ export default function Dashboard() {
               </div>
             </div>
 
-            {/* Sync Form (if allowed) + User Pill + Light/Dark Mode Switch */}
+            {/* Sync Form (URL edit restricted to Admin & Avishka; Dimuthu can Refresh saved link) + User Pill + Light/Dark Mode Switch */}
             <div className="flex flex-1 flex-wrap max-w-4xl items-center gap-2.5 justify-end">
-              {permissions.canSync && (
+              {permissions.canChangeDropboxUrl ? (
                 <form
                   onSubmit={handleSync}
                   className="flex flex-1 min-w-[240px] items-center gap-2"
@@ -458,7 +524,7 @@ export default function Dashboard() {
                     type="url"
                     value={dropboxUrl}
                     onChange={(e) => setDropboxUrl(e.target.value)}
-                    placeholder="Dropbox Excel link (uses default .env DROPBOX_URL if blank)"
+                    placeholder="Paste Dropbox Excel link to update & sync"
                     className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3.5 py-2 text-xs text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-indigo-500 focus:bg-white dark:focus:bg-slate-900 focus:outline-none"
                   />
                   <button
@@ -469,10 +535,22 @@ export default function Dashboard() {
                     <RefreshCw
                       className={`h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`}
                     />
-                    {syncing ? "Syncing..." : "Sync Dropbox"}
+                    {syncing ? "Updating..." : "Update & Sync"}
                   </button>
                 </form>
-              )}
+              ) : permissions.canSync ? (
+                <button
+                  type="button"
+                  onClick={() => handleSync()}
+                  disabled={syncing}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-gradient-to-r from-indigo-600 to-blue-600 px-4 py-2 text-xs font-semibold text-white shadow-sm hover:from-indigo-500 hover:to-blue-500 disabled:opacity-60 cursor-pointer transition-all"
+                >
+                  <RefreshCw
+                    className={`h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`}
+                  />
+                  {syncing ? "Refreshing..." : "Refresh Excel"}
+                </button>
+              ) : null}
 
               {/* Labeled Light / Dark Mode Switcher */}
               <div className="inline-flex items-center rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 p-0.5 text-xs font-semibold">

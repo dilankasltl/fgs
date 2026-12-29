@@ -73,14 +73,6 @@ function colIndexToLetter(zeroBasedIndex: number): string {
   return letter;
 }
 
-function colLettersToIndex(letters: string): number {
-  let idx = 0;
-  for (let i = 0; i < letters.length; i++) {
-    idx = idx * 26 + (letters.charCodeAt(i) - 64);
-  }
-  return idx - 1;
-}
-
 function decodeXmlEntities(text: string): string {
   if (!text.includes("&")) return text;
   return text
@@ -225,41 +217,91 @@ async function loadMetadataEntries(buffer: Buffer): Promise<{
 function parseRowCells(
   rowInnerXml: string,
   sharedStrings: string[],
-  maxColIndex: number
+  maxColIndex: number,
+  neededCols?: Uint8Array | null
 ): Map<number, string | number | boolean | null> {
   const cells = new Map<number, string | number | boolean | null>();
-  // Match both <c ...>...</c> and self-closing <c .../>
-  const cellRe = /<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g;
-  let m: RegExpExecArray | null;
+  let pos = 0;
+  const len = rowInnerXml.length;
 
-  while ((m = cellRe.exec(rowInnerXml)) !== null) {
-    const attrs = m[1];
-    const body = m[2];
-    if (!body) continue; // self-closing empty cell
+  while (pos < len) {
+    const cStart = rowInnerXml.indexOf("<c ", pos);
+    if (cStart === -1) break;
 
-    const refMatch = /\br="([A-Z]+)\d+"/.exec(attrs);
-    if (!refMatch) continue;
+    const tagEnd = rowInnerXml.indexOf(">", cStart + 3);
+    if (tagEnd === -1) break;
 
-    const colIdx = colLettersToIndex(refMatch[1]);
+    // Self-closing empty cell <c .../>
+    if (rowInnerXml.charCodeAt(tagEnd - 1) === 47) {
+      pos = tagEnd + 1;
+      continue;
+    }
+
+    const cClose = rowInnerXml.indexOf("</c>", tagEnd + 1);
+    if (cClose === -1) break;
+    pos = cClose + 4;
+
+    // Extract r="AB12" fast without regex allocation
+    const rPos = rowInnerXml.indexOf(' r="', cStart);
+    if (rPos === -1 || rPos >= tagEnd) continue;
+    const rValStart = rPos + 4;
+    let letterEnd = rValStart;
+    while (letterEnd < tagEnd) {
+      const code = rowInnerXml.charCodeAt(letterEnd);
+      if (code < 65 || code > 90) break;
+      letterEnd++;
+    }
+    if (letterEnd === rValStart) continue;
+
+    let colIdx = 0;
+    for (let i = rValStart; i < letterEnd; i++) {
+      colIdx = colIdx * 26 + (rowInnerXml.charCodeAt(i) - 64);
+    }
+    colIdx -= 1;
+
     if (colIdx > maxColIndex) {
-      // Excel cells are sorted left-to-right within a row
       break;
     }
 
-    const typeMatch = /\bt="([^"]+)"/.exec(attrs);
-    const cellType = typeMatch ? typeMatch[1] : "n";
+    if (neededCols && !neededCols[colIdx]) {
+      continue;
+    }
+
+    // Check t="..." attribute inside <c ...>
+    let cellType = "n";
+    const tPos = rowInnerXml.indexOf(' t="', cStart);
+    if (tPos !== -1 && tPos < tagEnd) {
+      const tValStart = tPos + 4;
+      const tValEnd = rowInnerXml.indexOf('"', tValStart);
+      if (tValEnd !== -1 && tValEnd < tagEnd) {
+        cellType = rowInnerXml.slice(tValStart, tValEnd);
+      }
+    }
 
     if (cellType === "inlineStr") {
-      const tMatch = /<t\b[^>]*>([\s\S]*?)<\/t>/.exec(body);
-      if (tMatch) {
-        cells.set(colIdx, decodeXmlEntities(tMatch[1]));
+      const tOpen = rowInnerXml.indexOf("<t", tagEnd + 1);
+      if (tOpen !== -1 && tOpen < cClose) {
+        const tTagEnd = rowInnerXml.indexOf(">", tOpen + 2);
+        const tClose = rowInnerXml.indexOf("</t>", tTagEnd + 1);
+        if (tTagEnd !== -1 && tClose !== -1 && tClose <= cClose) {
+          cells.set(
+            colIdx,
+            decodeXmlEntities(rowInnerXml.slice(tTagEnd + 1, tClose))
+          );
+        }
       }
       continue;
     }
 
-    const vMatch = /<v\b[^>]*>([\s\S]*?)<\/v>/.exec(body);
-    if (!vMatch) continue;
-    const rawVal = vMatch[1];
+    const vOpen = rowInnerXml.indexOf("<v", tagEnd + 1);
+    if (vOpen === -1 || vOpen >= cClose) continue;
+    const vTagEnd = rowInnerXml.indexOf(">", vOpen + 2);
+    if (vTagEnd === -1 || vTagEnd >= cClose) continue;
+    const vClose = rowInnerXml.indexOf("</v>", vTagEnd + 1);
+    if (vClose === -1 || vClose > cClose) continue;
+
+    const rawVal = rowInnerXml.slice(vTagEnd + 1, vClose);
+    if (!rawVal) continue;
 
     if (cellType === "s") {
       const idx = parseInt(rawVal, 10);
@@ -331,6 +373,7 @@ export async function parseOrderBalanceBuffer(
 
   let liveMonth = "Nov";
   let orderEndCol = 300;
+  let neededColsMask: Uint8Array | null = null;
   let liveOrderMeta: Array<{
     colIndex: number;
     colLetter: string;
@@ -417,6 +460,33 @@ export async function parseOrderBalanceBuffer(
         totalItemQty: 0,
       });
     }
+
+    const maxNeeded = Math.max(
+      orderEndCol,
+      colPid2,
+      colTyreName,
+      colTotalProd,
+      colThisMonthProd,
+      colLeft,
+      colRight,
+      colTotalReq,
+      colThisMonthReq,
+      colAvailStock
+    );
+    const mask = new Uint8Array(maxNeeded + 1);
+    mask[colPid2] = 1;
+    mask[colTyreName] = 1;
+    mask[colTotalProd] = 1;
+    mask[colThisMonthProd] = 1;
+    mask[colLeft] = 1;
+    mask[colRight] = 1;
+    mask[colTotalReq] = 1;
+    mask[colThisMonthReq] = 1;
+    mask[colAvailStock] = 1;
+    for (const o of liveOrderMeta) {
+      if (o.colIndex <= maxNeeded) mask[o.colIndex] = 1;
+    }
+    neededColsMask = mask;
   }
 
   function processRowXml(rowNum: number, rowInnerXml: string) {
@@ -429,7 +499,12 @@ export async function parseOrderBalanceBuffer(
       finalizeHeaders();
     }
 
-    const rowMap = parseRowCells(rowInnerXml, sharedStrings, orderEndCol);
+    const rowMap = parseRowCells(
+      rowInnerXml,
+      sharedStrings,
+      orderEndCol,
+      neededColsMask
+    );
     const pid2 = toText(rowMap.get(colPid2));
     const tyreName = toText(rowMap.get(colTyreName));
     if (!pid2 && !tyreName) return;

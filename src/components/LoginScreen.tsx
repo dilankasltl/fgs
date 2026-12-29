@@ -19,6 +19,7 @@ export interface ClientPermissions {
   canViewPlanning: boolean;
   canEditPlanning: boolean;
   canSync: boolean;
+  canChangeDropboxUrl: boolean;
   canManageUsers: boolean;
 }
 
