@@ -108,7 +108,14 @@ export default function Dashboard() {
   const [currentUser, setCurrentUser] = useState<ClientUser | null>(null);
   const [permissions, setPermissions] = useState<ClientPermissions | null>(null);
   const [activeTab, setActiveTab] = useState<
-    "balance" | "moulds" | "orders" | "fgs" | "timeline" | "out" | "users"
+    | "balance"
+    | "srt_moulds"
+    | "pob_moulds"
+    | "orders"
+    | "fgs"
+    | "timeline"
+    | "out"
+    | "users"
   >("balance");
   const [meta, setMeta] = useState<SyncMeta | null>(null);
 
@@ -701,18 +708,32 @@ export default function Dashboard() {
             </button>
 
             {permissions.canViewPlanning && (
-              <button
-                type="button"
-                onClick={() => setActiveTab("moulds")}
-                className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition-all cursor-pointer ${
-                  activeTab === "moulds"
-                    ? "bg-gradient-to-r from-cyan-600 to-blue-600 text-white shadow-sm"
-                    : "text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white"
-                }`}
-              >
-                <Layers className="h-4 w-4" />
-                MOULD CAPACITY
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("srt_moulds")}
+                  className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition-all cursor-pointer ${
+                    activeTab === "srt_moulds"
+                      ? "bg-gradient-to-r from-cyan-600 to-blue-600 text-white shadow-sm"
+                      : "text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white"
+                  }`}
+                >
+                  <Layers className="h-4 w-4" />
+                  SRT MOULD CAPACITY
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("pob_moulds")}
+                  className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition-all cursor-pointer ${
+                    activeTab === "pob_moulds"
+                      ? "bg-gradient-to-r from-teal-600 to-emerald-600 text-white shadow-sm"
+                      : "text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white"
+                  }`}
+                >
+                  <Layers className="h-4 w-4" />
+                  POB MOULD CAPACITY
+                </button>
+              </>
             )}
 
             {permissions.canViewFgs && (
@@ -1506,9 +1527,12 @@ export default function Dashboard() {
           />
         )}
 
-        {/* TAB: MOULD CAPACITY (Planning / Admin / Dhammika) */}
-        {activeTab === "moulds" && permissions.canViewPlanning && (
-          <MouldCapacityTab refreshKey={syncVersion} />
+        {/* TABS: SRT & POB MOULD CAPACITY (Planning / Admin / Dhammika) */}
+        {activeTab === "srt_moulds" && permissions.canViewPlanning && (
+          <MouldCapacityTab category="srt" refreshKey={syncVersion} />
+        )}
+        {activeTab === "pob_moulds" && permissions.canViewPlanning && (
+          <MouldCapacityTab category="pob" refreshKey={syncVersion} />
         )}
 
         {/* TAB 6: ADMIN USER MANAGEMENT */}

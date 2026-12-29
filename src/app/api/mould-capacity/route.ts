@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getDb } from "@/lib/mongodb";
 import { getSessionUser } from "@/lib/auth";
 import type { TyreBalanceRow } from "@/lib/excelParser";
+import { isSrtMould } from "@/lib/mouldCategories";
 
 export const dynamic = "force-dynamic";
 
@@ -23,6 +24,7 @@ export async function GET(req: NextRequest) {
     const { searchParams } = new URL(req.url);
     const q = (searchParams.get("q") || "").trim().toLowerCase();
     const onlyRequired = searchParams.get("onlyRequired") !== "false";
+    const typeParam = (searchParams.get("type") || "all").trim().toLowerCase();
 
     const db = await getDb();
     const tyres = (await db
@@ -72,6 +74,10 @@ export async function GET(req: NextRequest) {
     for (const t of tyres) {
       const mouldSize = (t.originalMouldSize || "").trim();
       if (!mouldSize) continue;
+
+      const srt = isSrtMould(mouldSize);
+      if (typeParam === "srt" && !srt) continue;
+      if (typeParam === "pob" && srt) continue;
 
       const calcTotalReq = calcReqFromProdBalance(t.totalProdBalance);
       const calcThisMonthReq = calcReqFromProdBalance(t.thisMonthProdBalance);

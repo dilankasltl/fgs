@@ -33,6 +33,7 @@ interface MouldGroup {
 }
 
 interface MouldCapacityTabProps {
+  category: "srt" | "pob";
   refreshKey?: number;
 }
 
@@ -41,7 +42,12 @@ function fmtNum(n: number | undefined | null): string {
   return Number(n).toLocaleString();
 }
 
-export default function MouldCapacityTab({ refreshKey }: MouldCapacityTabProps) {
+export default function MouldCapacityTab({
+  category,
+  refreshKey,
+}: MouldCapacityTabProps) {
+  const titleLabel =
+    category === "srt" ? "SRT MOULD CAPACITY" : "POB MOULD CAPACITY";
   const [moulds, setMoulds] = useState<MouldGroup[]>([]);
   const [totals, setTotals] = useState({
     totalMouldSizes: 0,
@@ -55,46 +61,51 @@ export default function MouldCapacityTab({ refreshKey }: MouldCapacityTabProps) 
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [expandedMould, setExpandedMould] = useState<string | null>(null);
 
-  const loadMoulds = useCallback(async (q: string, reqOnly: boolean) => {
-    setLoading(true);
-    setErrorMsg(null);
-    try {
-      const params = new URLSearchParams({
-        onlyRequired: String(reqOnly),
-      });
-      if (q.trim()) params.set("q", q.trim());
+  const loadMoulds = useCallback(
+    async (q: string, reqOnly: boolean) => {
+      setLoading(true);
+      setErrorMsg(null);
+      try {
+        const params = new URLSearchParams({
+          type: category,
+          onlyRequired: String(reqOnly),
+        });
+        if (q.trim()) params.set("q", q.trim());
 
-      const res = await fetch(`/api/mould-capacity?${params.toString()}`, {
-        cache: "no-store",
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || "Failed to load Mould Capacity");
-      }
-      setMoulds(data.moulds || []);
-      setTotals(
-        data.totals || {
-          totalMouldSizes: 0,
-          activeMouldSizes: 0,
-          totalReqPcs: 0,
-          thisMonthReqPcs: 0,
+        const res = await fetch(`/api/mould-capacity?${params.toString()}`, {
+          cache: "no-store",
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.error || "Failed to load Mould Capacity");
         }
-      );
-    } catch (err) {
-      setErrorMsg(
-        err instanceof Error ? err.message : "Failed to load Mould Capacity"
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+        setMoulds(data.moulds || []);
+        setTotals(
+          data.totals || {
+            totalMouldSizes: 0,
+            activeMouldSizes: 0,
+            totalReqPcs: 0,
+            thisMonthReqPcs: 0,
+          }
+        );
+      } catch (err) {
+        setErrorMsg(
+          err instanceof Error ? err.message : "Failed to load Mould Capacity"
+        );
+      } finally {
+        setLoading(false);
+      }
+    },
+    [category]
+  );
 
   useEffect(() => {
+    setExpandedMould(null);
     const timer = setTimeout(() => {
       loadMoulds(searchQuery, onlyRequired);
     }, 180);
     return () => clearTimeout(timer);
-  }, [searchQuery, onlyRequired, refreshKey, loadMoulds]);
+  }, [category, searchQuery, onlyRequired, refreshKey, loadMoulds]);
 
   return (
     <section className="space-y-4">
@@ -103,7 +114,7 @@ export default function MouldCapacityTab({ refreshKey }: MouldCapacityTabProps) 
         <div className="flex items-center justify-between">
           <div>
             <h1 className="text-xl font-bold text-black">
-              Mould Capacity Summary
+              {titleLabel} Summary
             </h1>
             <p className="text-xs text-slate-700 mt-1">
               SUN-TWS &middot; Printed: {new Date().toLocaleString()}
@@ -207,7 +218,7 @@ export default function MouldCapacityTab({ refreshKey }: MouldCapacityTabProps) 
           <div className="flex items-center gap-2">
             <Layers className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
             <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-200">
-              MOULD CAPACITY ({moulds.length} Mould Sizes)
+              {titleLabel} ({moulds.length} Mould Sizes)
             </h3>
           </div>
           <span className="no-print text-[11px] text-slate-500 dark:text-slate-400">
