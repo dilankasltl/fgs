@@ -18,6 +18,7 @@ export interface StoredPressDoc {
   pressId: string;
   pressName: string;
   startTime: string; // HH:MM
+  default4Applied?: boolean;
   slots: StoredMouldSlotDoc[];
   // Legacy fields kept optional for backward-compatible migration
   livePid2?: string;
@@ -96,23 +97,26 @@ function computeEstEndTime(startTime: string, hours: number): string {
   return dayOffset > 0 ? `${endH}:${endM} (+${dayOffset}d)` : `${endH}:${endM}`;
 }
 
+function buildDefaultSlots(pressId: string, count = 4): StoredMouldSlotDoc[] {
+  return Array.from({ length: count }, (_, idx) => ({
+    slotId: `${pressId}-s${idx + 1}`,
+    livePid2: "",
+    changingPid2: "",
+    noOfTyres: 5,
+  }));
+}
+
 function normalizePressSlots(p: StoredPressDoc): StoredMouldSlotDoc[] {
   if (Array.isArray(p.slots) && p.slots.length > 0) {
     return p.slots.map((s, idx) => ({
       slotId: s.slotId || `${p.pressId}-s${idx + 1}`,
       livePid2: s.livePid2 || "",
       changingPid2: s.changingPid2 || "",
-      noOfTyres: typeof s.noOfTyres === "number" && s.noOfTyres >= 0 ? s.noOfTyres : 5,
+      noOfTyres:
+        typeof s.noOfTyres === "number" && s.noOfTyres >= 0 ? s.noOfTyres : 5,
     }));
   }
-  return [
-    {
-      slotId: `${p.pressId}-s1`,
-      livePid2: p.livePid2 || "",
-      changingPid2: p.changingPid2 || "",
-      noOfTyres: typeof p.noOfTyres === "number" && p.noOfTyres >= 0 ? p.noOfTyres : 5,
-    },
-  ];
+  return buildDefaultSlots(p.pressId, 4);
 }
 
 async function ensureSeededLines(db: Db): Promise<StoredPressLineDoc[]> {
@@ -123,21 +127,30 @@ async function ensureSeededLines(db: Db): Promise<StoredPressLineDoc[]> {
     .toArray();
 
   if (existing.length > 0) {
-    // Migrate any press missing `slots` in-place once
-    let needsMigration = false;
     for (const line of existing) {
+      let lineChanged = false;
       for (const p of line.presses || []) {
         if (!Array.isArray(p.slots) || p.slots.length === 0) {
-          needsMigration = true;
+          lineChanged = true;
           p.slots = normalizePressSlots(p);
+          p.default4Applied = true;
+        } else if (!p.default4Applied) {
+          lineChanged = true;
+          if (
+            p.slots.length === 1 &&
+            !p.slots[0].livePid2 &&
+            !p.slots[0].changingPid2
+          ) {
+            p.slots = buildDefaultSlots(p.pressId, 4);
+          }
+          p.default4Applied = true;
         }
       }
-      if (needsMigration) {
+      if (lineChanged) {
         await col.updateOne(
           { lineId: line.lineId },
           { $set: { presses: line.presses } }
         );
-        needsMigration = false;
       }
     }
     return existing;
@@ -154,14 +167,8 @@ async function ensureSeededLines(db: Db): Promise<StoredPressLineDoc[]> {
         pressId,
         pressName: pName,
         startTime: "",
-        slots: [
-          {
-            slotId: `${pressId}-s1`,
-            livePid2: "",
-            changingPid2: "",
-            noOfTyres: 5,
-          },
-        ],
+        default4Applied: true,
+        slots: buildDefaultSlots(pressId, 4),
       };
     }),
     updatedBy: "system",
@@ -413,7 +420,7 @@ export async function POST(req: NextRequest) {
       }
       const last = await col.find({}).sort({ sortOrder: -1 }).limit(1).toArray();
       const nextSort = (last[0]?.sortOrder ?? 0) + 1;
-      const lineId = makeId("line");
+      const lineId = String(body?.lineId || "").trim() || makeId("line");
       await col.insertOne({
         lineId,
         name,
@@ -462,7 +469,7 @@ export async function POST(req: NextRequest) {
           { status: 400 }
         );
       }
-      const pressId = makeId("press");
+      const pressId = String(body?.pressId || "").trim() || makeId("press");
       await col.updateOne(
         { lineId },
         {
@@ -471,14 +478,8 @@ export async function POST(req: NextRequest) {
               pressId,
               pressName,
               startTime: "",
-              slots: [
-                {
-                  slotId: `${pressId}-s1`,
-                  livePid2: "",
-                  changingPid2: "",
-                  noOfTyres: 5,
-                },
-              ],
+              default4Applied: true,
+              slots: buildDefaultSlots(pressId, 4),
             },
           },
           $set: { updatedBy: session.user.username, updatedAt: now },
@@ -561,7 +562,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: "Press not found." }, { status: 404 });
       }
       const slots = normalizePressSlots(existingPress);
-      const slotId = makeId("slot");
+      const slotId = String(body?.slotId || "").trim() || makeId("slot");
       slots.push({
         slotId,
         livePid2: "",
@@ -573,6 +574,7 @@ export async function POST(req: NextRequest) {
         { lineId, "presses.pressId": pressId },
         {
           $set: {
+            "presses.$.default4Applied": true,
             "presses.$.slots": slots,
             updatedBy: session.user.username,
             updatedAt: now,

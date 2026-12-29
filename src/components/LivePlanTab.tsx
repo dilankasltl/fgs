@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Search,
   RefreshCw,
@@ -85,6 +85,10 @@ interface LivePlanTabProps {
   refreshKey?: number;
 }
 
+function round2(n: number): number {
+  return Math.round(n * 100) / 100;
+}
+
 function fmtNum(n: number | undefined | null, maxDigits = 2): string {
   if (n === undefined || n === null) return "0";
   return Number(n).toLocaleString(undefined, { maximumFractionDigits: maxDigits });
@@ -96,6 +100,119 @@ function fmtHoursAsClock(hours: number): string {
   const hh = Math.floor(totalMin / 60);
   const mm = totalMin % 60;
   return `${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}`;
+}
+
+function computeEstEndTime(startTime: string, hours: number): string {
+  if (!startTime || !/^\d{2}:\d{2}$/.test(startTime) || hours <= 0) return "";
+  const [hh, mm] = startTime.split(":").map(Number);
+  const startMin = hh * 60 + mm;
+  const endTotalMin = startMin + Math.round(hours * 60);
+  const dayOffset = Math.floor(endTotalMin / 1440);
+  const remMin = ((endTotalMin % 1440) + 1440) % 1440;
+  const endH = String(Math.floor(remMin / 60)).padStart(2, "0");
+  const endM = String(remMin % 60).padStart(2, "0");
+  return dayOffset > 0 ? `${endH}:${endM} (+${dayOffset}d)` : `${endH}:${endM}`;
+}
+
+function makeClientId(prefix: string): string {
+  return `${prefix}-${Date.now().toString(36)}-${Math.random()
+    .toString(36)
+    .slice(2, 7)}`;
+}
+
+function emptyMouldSlotView(): MouldSlotView {
+  return {
+    pid2: "",
+    tyreName: "",
+    totalProdBalance: null,
+    thisMonthProdBalance: null,
+    curingTimeHours: 0,
+    greenTyreWeight: 0,
+  };
+}
+
+function recomputeLines(lines: LivePlanLineView[]): {
+  lines: LivePlanLineView[];
+  summary: LivePlanSummary;
+} {
+  let runningAssigned = 0;
+  let changingAssigned = 0;
+  let totalSlots = 0;
+
+  const updatedLines = lines.map((line) => {
+    let lineTyres = 0;
+    let lineWeight = 0;
+
+    const updatedPresses = line.presses.map((p) => {
+      let pressTyres = 0;
+      let pressWeight = 0;
+      let maxHours = 0;
+
+      const updatedSlots = p.slots.map((s) => {
+        totalSlots++;
+        if (s.live.pid2) runningAssigned++;
+        if (s.changing.pid2) changingAssigned++;
+
+        const curingTimeHours = s.live.curingTimeHours;
+        const greenTyreWeight = s.live.greenTyreWeight;
+        const slotPlanTyres = s.live.pid2 ? s.noOfTyres : 0;
+        const slotPlanWeight = s.live.pid2
+          ? round2(slotPlanTyres * greenTyreWeight)
+          : 0;
+        const slotPlanHours = s.live.pid2
+          ? round2(slotPlanTyres * curingTimeHours)
+          : 0;
+
+        pressTyres += slotPlanTyres;
+        pressWeight = round2(pressWeight + slotPlanWeight);
+        if (slotPlanHours > maxHours) maxHours = slotPlanHours;
+
+        return {
+          ...s,
+          curingTimeHours,
+          greenTyreWeight,
+          slotPlanTyres,
+          slotPlanWeight,
+          slotPlanHours,
+        };
+      });
+
+      lineTyres += pressTyres;
+      lineWeight = round2(lineWeight + pressWeight);
+
+      return {
+        ...p,
+        slots: updatedSlots,
+        totalPlanTyres: pressTyres,
+        totalPlanWeight: pressWeight,
+        maxPlanHours: maxHours,
+        estEndTime: computeEstEndTime(p.startTime, maxHours),
+      };
+    });
+
+    return {
+      ...line,
+      pressCount: updatedPresses.length,
+      totalPlanTyres: lineTyres,
+      totalPlanWeight: lineWeight,
+      presses: updatedPresses,
+    };
+  });
+
+  return {
+    lines: updatedLines,
+    summary: {
+      totalLines: updatedLines.length,
+      totalPresses: updatedLines.reduce((s, l) => s + l.pressCount, 0),
+      totalSlots,
+      runningAssigned,
+      changingAssigned,
+      totalPlanTyres: updatedLines.reduce((s, l) => s + l.totalPlanTyres, 0),
+      totalPlanWeight: round2(
+        updatedLines.reduce((s, l) => s + l.totalPlanWeight, 0)
+      ),
+    },
+  };
 }
 
 /**
@@ -125,7 +242,7 @@ interface SlotLookupCellsProps {
   canEdit: boolean;
   catalogByPid: Map<string, CatalogTyre>;
   catalogByName: Map<string, CatalogTyre>;
-  onSavePid: (pid2: string) => Promise<void>;
+  onSavePid: (pid2: string) => void;
   extraPidAction?: React.ReactNode;
 }
 
@@ -139,7 +256,6 @@ function SlotLookupCells({
 }: SlotLookupCellsProps) {
   const [pidInput, setPidInput] = useState(slot.pid2);
   const [nameInput, setNameInput] = useState(slot.tyreName);
-  const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     setPidInput(slot.pid2);
@@ -156,100 +272,61 @@ function SlotLookupCells({
     );
   }
 
-  async function handlePidChange(val: string) {
+  function handlePidChange(val: string) {
     setPidInput(val);
     const trimmed = val.trim();
     if (!trimmed) {
       setNameInput("");
-      if (slot.pid2) {
-        setSaving(true);
-        try {
-          await onSavePid("");
-        } finally {
-          setSaving(false);
-        }
-      }
+      if (slot.pid2) onSavePid("");
       return;
     }
     const found = findByPidInput(trimmed);
     if (found) {
       setNameInput(found.tyreName);
       if (found.pid2.toUpperCase() !== slot.pid2.toUpperCase()) {
-        setSaving(true);
-        try {
-          await onSavePid(found.pid2);
-        } finally {
-          setSaving(false);
-        }
+        onSavePid(found.pid2);
       }
     }
   }
 
-  async function handlePidCommit() {
+  function handlePidCommit() {
     const trimmed = pidInput.trim();
     const found = findByPidInput(trimmed);
     const finalPid = found ? found.pid2 : trimmed;
     if (finalPid.toUpperCase() === slot.pid2.toUpperCase()) return;
-    setSaving(true);
-    try {
-      await onSavePid(finalPid);
-    } finally {
-      setSaving(false);
-    }
+    onSavePid(finalPid);
   }
 
-  async function handleNameChange(val: string) {
+  function handleNameChange(val: string) {
     setNameInput(val);
     const trimmed = val.trim();
     if (!trimmed) {
       setPidInput("");
-      if (slot.pid2) {
-        setSaving(true);
-        try {
-          await onSavePid("");
-        } finally {
-          setSaving(false);
-        }
-      }
+      if (slot.pid2) onSavePid("");
       return;
     }
     const found = catalogByName.get(trimmed.toUpperCase());
     if (found) {
       setPidInput(found.pid2);
       if (found.pid2.toUpperCase() !== slot.pid2.toUpperCase()) {
-        setSaving(true);
-        try {
-          await onSavePid(found.pid2);
-        } finally {
-          setSaving(false);
-        }
+        onSavePid(found.pid2);
       }
     }
   }
 
-  async function handleNameCommit() {
+  function handleNameCommit() {
     const found = catalogByName.get(nameInput.trim().toUpperCase());
     if (found && found.pid2.toUpperCase() !== slot.pid2.toUpperCase()) {
-      setSaving(true);
-      try {
-        await onSavePid(found.pid2);
-      } finally {
-        setSaving(false);
-      }
+      onSavePid(found.pid2);
     } else if (!found && nameInput !== slot.tyreName) {
       setNameInput(slot.tyreName);
     }
   }
 
-  async function handleClear() {
+  function handleClear() {
     setPidInput("");
     setNameInput("");
-    setSaving(true);
-    try {
-      await onSavePid("");
-    } finally {
-      setSaving(false);
-    }
+    onSavePid("");
   }
 
   if (!canEdit) {
@@ -274,7 +351,6 @@ function SlotLookupCells({
             type="text"
             list="live-plan-pid2-list"
             value={pidInput}
-            disabled={saving}
             onChange={(e) => handlePidChange(e.target.value)}
             onBlur={handlePidCommit}
             onKeyDown={(e) => {
@@ -300,7 +376,6 @@ function SlotLookupCells({
           type="text"
           list="live-plan-tyre-list"
           value={nameInput}
-          disabled={saving}
           onChange={(e) => handleNameChange(e.target.value)}
           onBlur={handleNameCommit}
           onKeyDown={(e) => {
@@ -321,7 +396,7 @@ function SlotQtyInput({
 }: {
   noOfTyres: number;
   canEdit: boolean;
-  onSaveQty: (qty: number) => Promise<void>;
+  onSaveQty: (qty: number) => void;
 }) {
   const [val, setVal] = useState(String(noOfTyres));
 
@@ -329,14 +404,14 @@ function SlotQtyInput({
     setVal(String(noOfTyres));
   }, [noOfTyres]);
 
-  async function commit() {
+  function commit() {
     const n = Number(val);
     if (!Number.isFinite(n) || n < 0) {
       setVal(String(noOfTyres));
       return;
     }
     if (n !== noOfTyres) {
-      await onSaveQty(n);
+      onSaveQty(n);
     }
   }
 
@@ -395,6 +470,9 @@ export default function LivePlanTab({
   const [editingPressKey, setEditingPressKey] = useState<string | null>(null);
   const [editPressNameVal, setEditPressNameVal] = useState("");
 
+  // Serialized async persistence queue so rapid clicks never race or block UI
+  const mutationQueueRef = useRef<Promise<void>>(Promise.resolve());
+
   const loadPlan = useCallback(async () => {
     setLoading(true);
     setErrorMsg(null);
@@ -446,20 +524,319 @@ export default function LivePlanTab({
     return { catalogByPid: byPid, catalogByName: byName };
   }, [catalog]);
 
-  async function mutatePlan(payload: Record<string, unknown>) {
-    setErrorMsg(null);
-    try {
-      const res = await fetch("/api/live-plan", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+  const resolveSlotLocal = useCallback(
+    (pid2Raw: string): MouldSlotView => {
+      const trimmed = (pid2Raw || "").trim();
+      if (!trimmed) return emptyMouldSlotView();
+      const up = trimmed.toUpperCase();
+      const match =
+        catalogByPid.get(up) ||
+        catalogByPid.get(`P-${up}`) ||
+        catalogByPid.get(up.replace(/^P-/i, ""));
+      if (!match) {
+        return {
+          pid2: trimmed,
+          tyreName: "Not found in sheet",
+          totalProdBalance: null,
+          thisMonthProdBalance: null,
+          curingTimeHours: 0,
+          greenTyreWeight: 0,
+        };
+      }
+      return {
+        pid2: match.pid2,
+        tyreName: match.tyreName,
+        totalProdBalance: match.totalProdBalance,
+        thisMonthProdBalance: match.thisMonthProdBalance,
+        curingTimeHours: match.curingTimeHours,
+        greenTyreWeight: match.greenTyreWeight,
+      };
+    },
+    [catalogByPid]
+  );
+
+  const persistInBackground = useCallback(
+    (payload: Record<string, unknown>) => {
+      mutationQueueRef.current = mutationQueueRef.current.then(async () => {
+        try {
+          const res = await fetch("/api/live-plan", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          });
+          if (!res.ok) {
+            const data = await res.json().catch(() => ({}));
+            throw new Error(data.error || "Failed to save LIVE PLAN change");
+          }
+        } catch (err) {
+          setErrorMsg(
+            err instanceof Error ? err.message : "Failed to save LIVE PLAN"
+          );
+          await loadPlan();
+        }
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Update failed");
-      await loadPlan();
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Update failed");
-    }
+    },
+    [loadPlan]
+  );
+
+  function applyOptimistic(
+    updater: (prev: LivePlanLineView[]) => LivePlanLineView[]
+  ) {
+    setLines((prev) => {
+      const { lines: nextLines, summary: nextSummary } = recomputeLines(
+        updater(prev)
+      );
+      setSummary(nextSummary);
+      return nextLines;
+    });
+  }
+
+  function handleAddLine(name: string) {
+    const lineId = makeClientId("line");
+    applyOptimistic((prev) => [
+      ...prev,
+      {
+        lineId,
+        name,
+        sortOrder: prev.length + 1,
+        pressCount: 0,
+        totalPlanTyres: 0,
+        totalPlanWeight: 0,
+        presses: [],
+      },
+    ]);
+    persistInBackground({ action: "add_line", lineId, name });
+  }
+
+  function handleRenameLine(lineId: string, name: string) {
+    applyOptimistic((prev) =>
+      prev.map((l) => (l.lineId === lineId ? { ...l, name } : l))
+    );
+    persistInBackground({ action: "rename_line", lineId, name });
+  }
+
+  function handleDeleteLine(lineId: string) {
+    applyOptimistic((prev) => prev.filter((l) => l.lineId !== lineId));
+    persistInBackground({ action: "delete_line", lineId });
+  }
+
+  function handleAddPress(lineId: string, pressName: string) {
+    const pressId = makeClientId("press");
+    const defaultSlots: LivePlanSlotView[] = Array.from(
+      { length: 4 },
+      (_, idx) => ({
+        slotId: `${pressId}-s${idx + 1}`,
+        live: emptyMouldSlotView(),
+        changing: emptyMouldSlotView(),
+        curingTimeHours: 0,
+        greenTyreWeight: 0,
+        noOfTyres: 5,
+        slotPlanTyres: 0,
+        slotPlanWeight: 0,
+        slotPlanHours: 0,
+      })
+    );
+    applyOptimistic((prev) =>
+      prev.map((l) =>
+        l.lineId === lineId
+          ? {
+              ...l,
+              presses: [
+                ...l.presses,
+                {
+                  pressId,
+                  pressName,
+                  startTime: "",
+                  estEndTime: "",
+                  totalPlanTyres: 0,
+                  totalPlanWeight: 0,
+                  maxPlanHours: 0,
+                  slots: defaultSlots,
+                },
+              ],
+            }
+          : l
+      )
+    );
+    persistInBackground({ action: "add_press", lineId, pressId, pressName });
+  }
+
+  function handleDeletePress(lineId: string, pressId: string) {
+    applyOptimistic((prev) =>
+      prev.map((l) =>
+        l.lineId === lineId
+          ? { ...l, presses: l.presses.filter((p) => p.pressId !== pressId) }
+          : l
+      )
+    );
+    persistInBackground({ action: "delete_press", lineId, pressId });
+  }
+
+  function handleUpdatePress(
+    lineId: string,
+    pressId: string,
+    fields: { pressName?: string; startTime?: string }
+  ) {
+    applyOptimistic((prev) =>
+      prev.map((l) =>
+        l.lineId === lineId
+          ? {
+              ...l,
+              presses: l.presses.map((p) =>
+                p.pressId === pressId ? { ...p, ...fields } : p
+              ),
+            }
+          : l
+      )
+    );
+    persistInBackground({
+      action: "update_press",
+      lineId,
+      pressId,
+      ...fields,
+    });
+  }
+
+  function handleAddSlot(lineId: string, pressId: string) {
+    const slotId = makeClientId("slot");
+    applyOptimistic((prev) =>
+      prev.map((l) =>
+        l.lineId === lineId
+          ? {
+              ...l,
+              presses: l.presses.map((p) =>
+                p.pressId === pressId
+                  ? {
+                      ...p,
+                      slots: [
+                        ...p.slots,
+                        {
+                          slotId,
+                          live: emptyMouldSlotView(),
+                          changing: emptyMouldSlotView(),
+                          curingTimeHours: 0,
+                          greenTyreWeight: 0,
+                          noOfTyres: 5,
+                          slotPlanTyres: 0,
+                          slotPlanWeight: 0,
+                          slotPlanHours: 0,
+                        },
+                      ],
+                    }
+                  : p
+              ),
+            }
+          : l
+      )
+    );
+    persistInBackground({ action: "add_slot", lineId, pressId, slotId });
+  }
+
+  function handleRemoveSlot(lineId: string, pressId: string, slotId: string) {
+    applyOptimistic((prev) =>
+      prev.map((l) =>
+        l.lineId === lineId
+          ? {
+              ...l,
+              presses: l.presses.map((p) =>
+                p.pressId === pressId
+                  ? {
+                      ...p,
+                      slots:
+                        p.slots.length > 1
+                          ? p.slots.filter((s) => s.slotId !== slotId)
+                          : p.slots,
+                    }
+                  : p
+              ),
+            }
+          : l
+      )
+    );
+    persistInBackground({ action: "remove_slot", lineId, pressId, slotId });
+  }
+
+  function handleUpdateSlot(
+    lineId: string,
+    pressId: string,
+    slotId: string,
+    fields: { livePid2?: string; changingPid2?: string; noOfTyres?: number }
+  ) {
+    applyOptimistic((prev) =>
+      prev.map((l) =>
+        l.lineId === lineId
+          ? {
+              ...l,
+              presses: l.presses.map((p) =>
+                p.pressId === pressId
+                  ? {
+                      ...p,
+                      slots: p.slots.map((s) => {
+                        if (s.slotId !== slotId) return s;
+                        const next = { ...s };
+                        if (fields.livePid2 !== undefined) {
+                          next.live = resolveSlotLocal(fields.livePid2);
+                        }
+                        if (fields.changingPid2 !== undefined) {
+                          next.changing = resolveSlotLocal(fields.changingPid2);
+                        }
+                        if (fields.noOfTyres !== undefined) {
+                          next.noOfTyres = fields.noOfTyres;
+                        }
+                        return next;
+                      }),
+                    }
+                  : p
+              ),
+            }
+          : l
+      )
+    );
+    persistInBackground({
+      action: "update_slot",
+      lineId,
+      pressId,
+      slotId,
+      ...fields,
+    });
+  }
+
+  function handleSwapSlotToLive(
+    lineId: string,
+    pressId: string,
+    slotId: string
+  ) {
+    applyOptimistic((prev) =>
+      prev.map((l) =>
+        l.lineId === lineId
+          ? {
+              ...l,
+              presses: l.presses.map((p) =>
+                p.pressId === pressId
+                  ? {
+                      ...p,
+                      slots: p.slots.map((s) =>
+                        s.slotId === slotId && s.changing.pid2
+                          ? {
+                              ...s,
+                              live: s.changing,
+                              changing: emptyMouldSlotView(),
+                            }
+                          : s
+                      ),
+                    }
+                  : p
+              ),
+            }
+          : l
+      )
+    );
+    persistInBackground({
+      action: "swap_slot_to_live",
+      lineId,
+      pressId,
+      slotId,
+    });
   }
 
   const filteredLines = useMemo(() => {
@@ -625,12 +1002,9 @@ export default function LivePlanTab({
                   />
                   <button
                     type="button"
-                    onClick={async () => {
+                    onClick={() => {
                       if (!newLineName.trim()) return;
-                      await mutatePlan({
-                        action: "add_line",
-                        name: newLineName.trim(),
-                      });
+                      handleAddLine(newLineName.trim());
                       setNewLineName("");
                       setAddingLine(false);
                     }}
@@ -747,13 +1121,9 @@ export default function LivePlanTab({
                     />
                     <button
                       type="button"
-                      onClick={async () => {
+                      onClick={() => {
                         if (!renameLineVal.trim()) return;
-                        await mutatePlan({
-                          action: "rename_line",
-                          lineId: line.lineId,
-                          name: renameLineVal.trim(),
-                        });
+                        handleRenameLine(line.lineId, renameLineVal.trim());
                         setRenamingLineId(null);
                       }}
                       className="rounded-lg bg-emerald-600 px-2 py-1 text-[11px] font-semibold text-white cursor-pointer"
@@ -802,13 +1172,9 @@ export default function LivePlanTab({
                       />
                       <button
                         type="button"
-                        onClick={async () => {
+                        onClick={() => {
                           if (!newPressName.trim()) return;
-                          await mutatePlan({
-                            action: "add_press",
-                            lineId: line.lineId,
-                            pressName: newPressName.trim(),
-                          });
+                          handleAddPress(line.lineId, newPressName.trim());
                           setNewPressName("");
                           setAddingPressLineId(null);
                         }}
@@ -859,10 +1225,7 @@ export default function LivePlanTab({
                           `Delete press line "${line.name}" and its presses?`
                         )
                       ) {
-                        mutatePlan({
-                          action: "delete_line",
-                          lineId: line.lineId,
-                        });
+                        handleDeleteLine(line.lineId);
                       }
                     }}
                     title="Delete Press Line"
@@ -911,7 +1274,7 @@ export default function LivePlanTab({
 
                   {/* Column Header Row */}
                   <tr className="bg-slate-50 dark:bg-slate-800/90 text-slate-700 dark:text-slate-300 uppercase text-[10px] tracking-wider border-b-2 border-slate-300 dark:border-slate-700">
-                    <th className="sticky left-0 z-20 min-w-[135px] bg-slate-50 dark:bg-slate-800 px-3 py-2 font-bold border-r border-slate-200 dark:border-slate-700">
+                    <th className="sticky left-0 z-20 min-w-[140px] bg-slate-50 dark:bg-slate-800 px-3 py-2 font-bold border-r border-slate-200 dark:border-slate-700">
                       Press Name
                     </th>
 
@@ -957,9 +1320,6 @@ export default function LivePlanTab({
                       <th className="no-print px-1.5 py-2 font-bold text-center whitespace-nowrap border-r-2 border-slate-200 dark:border-slate-700">
                         Row
                       </th>
-                    )}
-                    {!canEdit && (
-                      <th className="hidden" />
                     )}
 
                     {/* Press Totals */}
@@ -1008,7 +1368,7 @@ export default function LivePlanTab({
                                 {isFirst && (
                                   <td
                                     rowSpan={spanCount}
-                                    className="sticky left-0 z-10 min-w-[135px] bg-white dark:bg-slate-900 px-2.5 py-2 align-top font-extrabold text-slate-900 dark:text-white border-r border-slate-200 dark:border-slate-800"
+                                    className="sticky left-0 z-10 min-w-[140px] bg-white dark:bg-slate-900 px-2.5 py-2 align-top font-extrabold text-slate-900 dark:text-white border-r border-slate-200 dark:border-slate-800"
                                   >
                                     {isRenamingPress ? (
                                       <div className="flex items-center gap-1">
@@ -1022,15 +1382,16 @@ export default function LivePlanTab({
                                         />
                                         <button
                                           type="button"
-                                          onClick={async () => {
+                                          onClick={() => {
                                             if (!editPressNameVal.trim()) return;
-                                            await mutatePlan({
-                                              action: "update_press",
-                                              lineId: line.lineId,
-                                              pressId: press.pressId,
-                                              pressName:
-                                                editPressNameVal.trim(),
-                                            });
+                                            handleUpdatePress(
+                                              line.lineId,
+                                              press.pressId,
+                                              {
+                                                pressName:
+                                                  editPressNameVal.trim(),
+                                              }
+                                            );
                                             setEditingPressKey(null);
                                           }}
                                           className="rounded bg-emerald-600 p-1 text-white cursor-pointer"
@@ -1076,11 +1437,10 @@ export default function LivePlanTab({
                                                       `Delete press "${press.pressName}"?`
                                                     )
                                                   ) {
-                                                    mutatePlan({
-                                                      action: "delete_press",
-                                                      lineId: line.lineId,
-                                                      pressId: press.pressId,
-                                                    });
+                                                    handleDeletePress(
+                                                      line.lineId,
+                                                      press.pressId
+                                                    );
                                                   }
                                                 }}
                                                 title="Delete Press"
@@ -1103,13 +1463,12 @@ export default function LivePlanTab({
                                             <button
                                               type="button"
                                               onClick={() =>
-                                                mutatePlan({
-                                                  action: "add_slot",
-                                                  lineId: line.lineId,
-                                                  pressId: press.pressId,
-                                                })
+                                                handleAddSlot(
+                                                  line.lineId,
+                                                  press.pressId
+                                                )
                                               }
-                                              title="Add another LIVE RUNNING / MOULD CHANGING row to this press"
+                                              title="Add another LIVE RUNNING / MOULD CHANGING row"
                                               className="no-print inline-flex items-center gap-0.5 rounded bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 cursor-pointer"
                                             >
                                               <Plus className="h-2.5 w-2.5" />
@@ -1129,13 +1488,12 @@ export default function LivePlanTab({
                                   catalogByPid={catalogByPid}
                                   catalogByName={catalogByName}
                                   onSavePid={(pid2) =>
-                                    mutatePlan({
-                                      action: "update_slot",
-                                      lineId: line.lineId,
-                                      pressId: press.pressId,
-                                      slotId: slot.slotId,
-                                      livePid2: pid2,
-                                    })
+                                    handleUpdateSlot(
+                                      line.lineId,
+                                      press.pressId,
+                                      slot.slotId,
+                                      { livePid2: pid2 }
+                                    )
                                   }
                                 />
 
@@ -1158,25 +1516,23 @@ export default function LivePlanTab({
                                   catalogByPid={catalogByPid}
                                   catalogByName={catalogByName}
                                   onSavePid={(pid2) =>
-                                    mutatePlan({
-                                      action: "update_slot",
-                                      lineId: line.lineId,
-                                      pressId: press.pressId,
-                                      slotId: slot.slotId,
-                                      changingPid2: pid2,
-                                    })
+                                    handleUpdateSlot(
+                                      line.lineId,
+                                      press.pressId,
+                                      slot.slotId,
+                                      { changingPid2: pid2 }
+                                    )
                                   }
                                   extraPidAction={
                                     slot.changing.pid2 ? (
                                       <button
                                         type="button"
                                         onClick={() =>
-                                          mutatePlan({
-                                            action: "swap_slot_to_live",
-                                            lineId: line.lineId,
-                                            pressId: press.pressId,
-                                            slotId: slot.slotId,
-                                          })
+                                          handleSwapSlotToLive(
+                                            line.lineId,
+                                            press.pressId,
+                                            slot.slotId
+                                          )
                                         }
                                         title="Move MOULD CHANGING to LIVE RUNNING"
                                         className="no-print rounded p-0.5 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-100 dark:hover:bg-emerald-950/60 cursor-pointer"
@@ -1230,13 +1586,12 @@ export default function LivePlanTab({
                                     noOfTyres={slot.noOfTyres}
                                     canEdit={canEdit}
                                     onSaveQty={(qty) =>
-                                      mutatePlan({
-                                        action: "update_slot",
-                                        lineId: line.lineId,
-                                        pressId: press.pressId,
-                                        slotId: slot.slotId,
-                                        noOfTyres: qty,
-                                      })
+                                      handleUpdateSlot(
+                                        line.lineId,
+                                        press.pressId,
+                                        slot.slotId,
+                                        { noOfTyres: qty }
+                                      )
                                     }
                                   />
                                 </td>
@@ -1248,12 +1603,11 @@ export default function LivePlanTab({
                                       <button
                                         type="button"
                                         onClick={() =>
-                                          mutatePlan({
-                                            action: "remove_slot",
-                                            lineId: line.lineId,
-                                            pressId: press.pressId,
-                                            slotId: slot.slotId,
-                                          })
+                                          handleRemoveSlot(
+                                            line.lineId,
+                                            press.pressId,
+                                            slot.slotId
+                                          )
                                         }
                                         title="Remove this mould row"
                                         className="rounded p-1 text-slate-400 hover:bg-rose-100 dark:hover:bg-rose-950/60 hover:text-rose-500 cursor-pointer"
@@ -1299,12 +1653,11 @@ export default function LivePlanTab({
                                             type="time"
                                             value={press.startTime}
                                             onChange={(e) =>
-                                              mutatePlan({
-                                                action: "update_press",
-                                                lineId: line.lineId,
-                                                pressId: press.pressId,
-                                                startTime: e.target.value,
-                                              })
+                                              handleUpdatePress(
+                                                line.lineId,
+                                                press.pressId,
+                                                { startTime: e.target.value }
+                                              )
                                             }
                                             className="rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-1.5 py-1 text-[11px] font-semibold text-slate-900 dark:text-white focus:border-indigo-500 focus:outline-none"
                                           />
