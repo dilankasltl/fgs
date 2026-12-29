@@ -147,7 +147,7 @@ export default function MouldCapacityTab({
     totalDailyOutput: 0,
   });
   const [searchQuery, setSearchQuery] = useState("");
-  const [onlyRequired, setOnlyRequired] = useState(true);
+  const [onlyRequired, setOnlyRequired] = useState(false);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
