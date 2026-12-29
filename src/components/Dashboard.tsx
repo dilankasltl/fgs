@@ -25,11 +25,13 @@ import {
   Edit3,
   X,
   Lock,
+  CalendarClock,
 } from "lucide-react";
 import FgsTab from "@/components/FgsTab";
 import TimeLineTab from "@/components/TimeLineTab";
 import OutTab from "@/components/OutTab";
 import MouldCapacityTab from "@/components/MouldCapacityTab";
+import ShipmentDateTab from "@/components/ShipmentDateTab";
 import UsersTab from "@/components/UsersTab";
 import LoginScreen, {
   ClientPermissions,
@@ -111,6 +113,8 @@ export default function Dashboard() {
     | "balance"
     | "srt_moulds"
     | "pob_moulds"
+    | "shipment_srt"
+    | "shipment_pob"
     | "orders"
     | "fgs"
     | "timeline"
@@ -732,6 +736,30 @@ export default function Dashboard() {
                 >
                   <Layers className="h-4 w-4" />
                   POB MOULD CAPACITY
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("shipment_srt")}
+                  className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition-all cursor-pointer ${
+                    activeTab === "shipment_srt"
+                      ? "bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-sm"
+                      : "text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white"
+                  }`}
+                >
+                  <CalendarClock className="h-4 w-4" />
+                  SHIPMENT DATE SRT
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("shipment_pob")}
+                  className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition-all cursor-pointer ${
+                    activeTab === "shipment_pob"
+                      ? "bg-gradient-to-r from-amber-500 to-orange-600 text-white shadow-sm"
+                      : "text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white"
+                  }`}
+                >
+                  <CalendarClock className="h-4 w-4" />
+                  SHIPMENT DATE POB
                 </button>
               </>
             )}
@@ -1541,6 +1569,12 @@ export default function Dashboard() {
             canEdit={permissions.canEditPlanning}
             refreshKey={syncVersion}
           />
+        )}
+        {activeTab === "shipment_srt" && permissions.canViewPlanning && (
+          <ShipmentDateTab category="srt" refreshKey={syncVersion} />
+        )}
+        {activeTab === "shipment_pob" && permissions.canViewPlanning && (
+          <ShipmentDateTab category="pob" refreshKey={syncVersion} />
         )}
 
         {/* TAB 6: ADMIN USER MANAGEMENT */}
