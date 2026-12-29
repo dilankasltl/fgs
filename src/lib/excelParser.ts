@@ -11,6 +11,7 @@ export interface TyreBalanceRow {
   totalReqPcs: number;
   thisMonthReqPcs: number;
   availableStock: number;
+  originalMouldSize: string;
 }
 
 export interface OrderLineItem extends TyreBalanceRow {
@@ -370,9 +371,11 @@ export async function parseOrderBalanceBuffer(
   let colThisMonthReq = 13;
   let colAvailStock = 14;
   let colThisMonthWeight = 16;
+  let colOriginalMouldSize = 457; // QP
 
   let liveMonth = "Nov";
   let orderEndCol = 300;
+  let maxScanCol = 457;
   let neededColsMask: Uint8Array | null = null;
   let liveOrderMeta: Array<{
     colIndex: number;
@@ -414,6 +417,11 @@ export async function parseOrderBalanceBuffer(
       row7,
       ["THIS MONTH REQUIREMENT WEIGHT"],
       16
+    );
+    colOriginalMouldSize = findHeaderCol(
+      row7,
+      ["Original mould size", "Ordinal mould size"],
+      457
     );
 
     liveMonth = toText(row4.get(colThisMonthProd)) || "Nov";
@@ -471,8 +479,10 @@ export async function parseOrderBalanceBuffer(
       colRight,
       colTotalReq,
       colThisMonthReq,
-      colAvailStock
+      colAvailStock,
+      colOriginalMouldSize
     );
+    maxScanCol = maxNeeded;
     const mask = new Uint8Array(maxNeeded + 1);
     mask[colPid2] = 1;
     mask[colTyreName] = 1;
@@ -483,6 +493,7 @@ export async function parseOrderBalanceBuffer(
     mask[colTotalReq] = 1;
     mask[colThisMonthReq] = 1;
     mask[colAvailStock] = 1;
+    mask[colOriginalMouldSize] = 1;
     for (const o of liveOrderMeta) {
       if (o.colIndex <= maxNeeded) mask[o.colIndex] = 1;
     }
@@ -491,7 +502,7 @@ export async function parseOrderBalanceBuffer(
 
   function processRowXml(rowNum: number, rowInnerXml: string) {
     if (rowNum <= 7) {
-      headerRows.set(rowNum, parseRowCells(rowInnerXml, sharedStrings, 350));
+      headerRows.set(rowNum, parseRowCells(rowInnerXml, sharedStrings, 500));
       return;
     }
 
@@ -502,7 +513,7 @@ export async function parseOrderBalanceBuffer(
     const rowMap = parseRowCells(
       rowInnerXml,
       sharedStrings,
-      orderEndCol,
+      maxScanCol,
       neededColsMask
     );
     const pid2 = toText(rowMap.get(colPid2));
@@ -520,6 +531,7 @@ export async function parseOrderBalanceBuffer(
       totalReqPcs: toNumber(rowMap.get(colTotalReq)),
       thisMonthReqPcs: toNumber(rowMap.get(colThisMonthReq)),
       availableStock: toNumber(rowMap.get(colAvailStock)),
+      originalMouldSize: toText(rowMap.get(colOriginalMouldSize)),
     };
 
     tyres.push(tyreRow);

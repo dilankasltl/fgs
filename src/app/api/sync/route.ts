@@ -26,7 +26,8 @@ function tyreEqual(a: TyreBalanceRow, b: TyreBalanceRow): boolean {
     a.right === b.right &&
     a.totalReqPcs === b.totalReqPcs &&
     a.thisMonthReqPcs === b.thisMonthReqPcs &&
-    a.availableStock === b.availableStock
+    a.availableStock === b.availableStock &&
+    (a.originalMouldSize || "") === (b.originalMouldSize || "")
   );
 }
 

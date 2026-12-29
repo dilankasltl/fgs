@@ -29,6 +29,7 @@ import {
 import FgsTab from "@/components/FgsTab";
 import TimeLineTab from "@/components/TimeLineTab";
 import OutTab from "@/components/OutTab";
+import MouldCapacityTab from "@/components/MouldCapacityTab";
 import UsersTab from "@/components/UsersTab";
 import LoginScreen, {
   ClientPermissions,
@@ -107,7 +108,7 @@ export default function Dashboard() {
   const [currentUser, setCurrentUser] = useState<ClientUser | null>(null);
   const [permissions, setPermissions] = useState<ClientPermissions | null>(null);
   const [activeTab, setActiveTab] = useState<
-    "balance" | "orders" | "fgs" | "timeline" | "out" | "users"
+    "balance" | "moulds" | "orders" | "fgs" | "timeline" | "out" | "users"
   >("balance");
   const [meta, setMeta] = useState<SyncMeta | null>(null);
 
@@ -698,6 +699,21 @@ export default function Dashboard() {
                 </span>
               ) : null}
             </button>
+
+            {permissions.canViewPlanning && (
+              <button
+                type="button"
+                onClick={() => setActiveTab("moulds")}
+                className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition-all cursor-pointer ${
+                  activeTab === "moulds"
+                    ? "bg-gradient-to-r from-cyan-600 to-blue-600 text-white shadow-sm"
+                    : "text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white"
+                }`}
+              >
+                <Layers className="h-4 w-4" />
+                MOULD CAPACITY
+              </button>
+            )}
 
             {permissions.canViewFgs && (
             <>
@@ -1488,6 +1504,11 @@ export default function Dashboard() {
             readOnly={!permissions.canEditFgs}
             onOutChanged={fetchOutBadge}
           />
+        )}
+
+        {/* TAB: MOULD CAPACITY (Planning / Admin / Dhammika) */}
+        {activeTab === "moulds" && permissions.canViewPlanning && (
+          <MouldCapacityTab refreshKey={syncVersion} />
         )}
 
         {/* TAB 6: ADMIN USER MANAGEMENT */}
