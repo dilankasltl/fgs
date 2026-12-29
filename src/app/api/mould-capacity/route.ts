@@ -171,7 +171,7 @@ function buildPobGroups(
       mouldsAvailable,
       perDayOutput,
       totalOutput,
-      items: [],
+      items: sizeRows.flatMap((sr) => sr.items),
       sizeRows,
     });
   }
@@ -197,7 +197,7 @@ function buildPobGroups(
       mouldsAvailable,
       perDayOutput,
       totalOutput,
-      items: [],
+      items: bucket.items,
       sizeRows: [
         {
           sizeName: bucket.rawSize,

@@ -537,7 +537,11 @@ export default function MouldCapacityTab({
                                     isSizeOpen ? null : rowExpandKey
                                   )
                                 }
-                                className="px-4 py-2 whitespace-nowrap cursor-pointer font-semibold text-slate-800 dark:text-slate-200 hover:text-indigo-600 dark:hover:text-indigo-400"
+                                className={`px-4 py-2 whitespace-nowrap cursor-pointer font-semibold transition-colors ${
+                                  isSizeOpen
+                                    ? "bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300"
+                                    : "text-slate-800 dark:text-slate-200 hover:text-indigo-600 dark:hover:text-indigo-400"
+                                }`}
                               >
                                 <div className="flex items-center justify-between gap-2">
                                   <div className="flex items-center gap-1.5">
