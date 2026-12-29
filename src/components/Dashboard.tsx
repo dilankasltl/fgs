@@ -21,8 +21,10 @@ import {
   LogOut,
   Clock,
   Printer,
-  Users,
   ShieldCheck,
+  Edit3,
+  X,
+  Lock,
 } from "lucide-react";
 import FgsTab from "@/components/FgsTab";
 import TimeLineTab from "@/components/TimeLineTab";
@@ -111,6 +113,7 @@ export default function Dashboard() {
 
   // Sync state
   const [dropboxUrl, setDropboxUrl] = useState("");
+  const [editingUrl, setEditingUrl] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [syncVersion, setSyncVersion] = useState(0);
   const [syncStatus, setSyncStatus] = useState<{
@@ -395,6 +398,7 @@ export default function Dashboard() {
       });
       setBalancePage(1);
       setSyncVersion((v) => v + 1);
+      setEditingUrl(false);
       await Promise.all([
         fetchBalance(1, balanceSearch, onlyActiveTyres),
         ...(permissions?.canViewFgs ? [fetchOrders()] : []),
@@ -516,28 +520,76 @@ export default function Dashboard() {
             {/* Sync Form (URL edit restricted to Admin & Avishka; Dimuthu can Refresh saved link) + User Pill + Light/Dark Mode Switch */}
             <div className="flex flex-1 flex-wrap max-w-4xl items-center gap-2.5 justify-end">
               {permissions.canChangeDropboxUrl ? (
-                <form
-                  onSubmit={handleSync}
-                  className="flex flex-1 min-w-[240px] items-center gap-2"
-                >
-                  <input
-                    type="url"
-                    value={dropboxUrl}
-                    onChange={(e) => setDropboxUrl(e.target.value)}
-                    placeholder="Paste Dropbox Excel link to update & sync"
-                    className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3.5 py-2 text-xs text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-indigo-500 focus:bg-white dark:focus:bg-slate-900 focus:outline-none"
-                  />
-                  <button
-                    type="submit"
-                    disabled={syncing}
-                    className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-gradient-to-r from-indigo-600 to-blue-600 px-4 py-2 text-xs font-semibold text-white shadow-sm hover:from-indigo-500 hover:to-blue-500 disabled:opacity-60 cursor-pointer transition-all"
+                editingUrl ? (
+                  <form
+                    onSubmit={handleSync}
+                    className="flex flex-1 min-w-[260px] items-center gap-2"
                   >
-                    <RefreshCw
-                      className={`h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`}
+                    <input
+                      type="url"
+                      autoFocus
+                      required
+                      value={dropboxUrl}
+                      onChange={(e) => setDropboxUrl(e.target.value)}
+                      placeholder="Paste new Dropbox Excel link..."
+                      className="w-full rounded-xl border border-indigo-500 bg-white dark:bg-slate-950 px-3.5 py-2 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
                     />
-                    {syncing ? "Updating..." : "Update & Sync"}
-                  </button>
-                </form>
+                    <button
+                      type="submit"
+                      disabled={syncing || !dropboxUrl.trim()}
+                      className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 px-3.5 py-2 text-xs font-semibold text-white shadow-sm hover:from-emerald-500 hover:to-teal-500 disabled:opacity-60 cursor-pointer transition-all"
+                    >
+                      <RefreshCw
+                        className={`h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`}
+                      />
+                      {syncing ? "Updating..." : "Update"}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={syncing}
+                      onClick={() => {
+                        setDropboxUrl(meta?.sourceUrl || "");
+                        setEditingUrl(false);
+                      }}
+                      title="Cancel editing"
+                      className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-2 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </form>
+                ) : (
+                  <div className="flex flex-1 min-w-[260px] items-center gap-2">
+                    <div className="relative flex-1">
+                      <Lock className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
+                      <input
+                        type="url"
+                        readOnly
+                        value={dropboxUrl}
+                        placeholder="No Dropbox link set — click Edit to add"
+                        className="w-full rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-950/70 pl-8 pr-3 py-2 text-xs text-slate-500 dark:text-slate-400 cursor-default focus:outline-none"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setEditingUrl(true)}
+                      className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer transition-colors"
+                    >
+                      <Edit3 className="h-3.5 w-3.5" />
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSync()}
+                      disabled={syncing || !dropboxUrl.trim()}
+                      className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-gradient-to-r from-indigo-600 to-blue-600 px-3.5 py-2 text-xs font-semibold text-white shadow-sm hover:from-indigo-500 hover:to-blue-500 disabled:opacity-60 cursor-pointer transition-all"
+                    >
+                      <RefreshCw
+                        className={`h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`}
+                      />
+                      {syncing ? "Refreshing..." : "Refresh"}
+                    </button>
+                  </div>
+                )
               ) : permissions.canSync ? (
                 <button
                   type="button"
