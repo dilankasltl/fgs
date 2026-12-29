@@ -17,12 +17,20 @@ import {
   CheckCircle2,
   Layers,
 } from "lucide-react";
+import {
+  computeLoadingSchedule,
+  formatDurationHMM,
+  HANDLING_TIME_MINUTES,
+  type LoadingTimeItem,
+  START_TIME_OPTIONS,
+} from "@/lib/livePlanDefaults";
 
 interface MouldSlotView {
   pid2: string;
   tyreName: string;
   totalProdBalance: number | null;
   thisMonthProdBalance: number | null;
+  curingTimeMinutes: number;
   curingTimeHours: number;
   greenTyreWeight: number;
 }
@@ -31,22 +39,20 @@ interface LivePlanSlotView {
   slotId: string;
   live: MouldSlotView;
   changing: MouldSlotView;
+  curingTimeMinutes: number;
   curingTimeHours: number;
   greenTyreWeight: number;
   noOfTyres: number;
-  slotPlanTyres: number;
-  slotPlanWeight: number;
-  slotPlanHours: number;
 }
 
 interface LivePlanPressView {
   pressId: string;
   pressName: string;
   startTime: string;
-  estEndTime: string;
+  maxCuringMinutes: number;
+  loadingTimes: LoadingTimeItem[];
   totalPlanTyres: number;
   totalPlanWeight: number;
-  maxPlanHours: number;
   slots: LivePlanSlotView[];
 }
 
@@ -65,6 +71,7 @@ interface CatalogTyre {
   tyreName: string;
   totalProdBalance: number;
   thisMonthProdBalance: number;
+  curingTimeMinutes: number;
   curingTimeHours: number;
   greenTyreWeight: number;
   originalMouldSize: string;
@@ -89,29 +96,13 @@ function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }
 
+function round3(n: number): number {
+  return Math.round(n * 1000) / 1000;
+}
+
 function fmtNum(n: number | undefined | null, maxDigits = 2): string {
   if (n === undefined || n === null) return "0";
   return Number(n).toLocaleString(undefined, { maximumFractionDigits: maxDigits });
-}
-
-function fmtHoursAsClock(hours: number): string {
-  if (!hours || hours <= 0) return "";
-  const totalMin = Math.round(hours * 60);
-  const hh = Math.floor(totalMin / 60);
-  const mm = totalMin % 60;
-  return `${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}`;
-}
-
-function computeEstEndTime(startTime: string, hours: number): string {
-  if (!startTime || !/^\d{2}:\d{2}$/.test(startTime) || hours <= 0) return "";
-  const [hh, mm] = startTime.split(":").map(Number);
-  const startMin = hh * 60 + mm;
-  const endTotalMin = startMin + Math.round(hours * 60);
-  const dayOffset = Math.floor(endTotalMin / 1440);
-  const remMin = ((endTotalMin % 1440) + 1440) % 1440;
-  const endH = String(Math.floor(remMin / 60)).padStart(2, "0");
-  const endM = String(remMin % 60).padStart(2, "0");
-  return dayOffset > 0 ? `${endH}:${endM} (+${dayOffset}d)` : `${endH}:${endM}`;
 }
 
 function makeClientId(prefix: string): string {
@@ -126,6 +117,7 @@ function emptyMouldSlotView(): MouldSlotView {
     tyreName: "",
     totalProdBalance: null,
     thisMonthProdBalance: null,
+    curingTimeMinutes: 0,
     curingTimeHours: 0,
     greenTyreWeight: 0,
   };
@@ -144,49 +136,56 @@ function recomputeLines(lines: LivePlanLineView[]): {
     let lineWeight = 0;
 
     const updatedPresses = line.presses.map((p) => {
-      let pressTyres = 0;
+      let maxCuringMinutes = 0;
       let pressWeight = 0;
-      let maxHours = 0;
 
-      const updatedSlots = p.slots.map((s) => {
+      for (const s of p.slots) {
         totalSlots++;
-        if (s.live.pid2) runningAssigned++;
-        if (s.changing.pid2) changingAssigned++;
+        if (s.live.pid2) {
+          runningAssigned++;
+          if (s.live.curingTimeMinutes > maxCuringMinutes) {
+            maxCuringMinutes = s.live.curingTimeMinutes;
+          }
+          // Total Plan Wt = Sum of Green Wt (kg) of assigned tyres in this Press
+          pressWeight = round3(pressWeight + s.live.greenTyreWeight);
+        }
+        if (s.changing.pid2) {
+          changingAssigned++;
+        }
+      }
 
-        const curingTimeHours = s.live.curingTimeHours;
-        const greenTyreWeight = s.live.greenTyreWeight;
-        const slotPlanTyres = s.live.pid2 ? s.noOfTyres : 0;
-        const slotPlanWeight = s.live.pid2
-          ? round2(slotPlanTyres * greenTyreWeight)
-          : 0;
-        const slotPlanHours = s.live.pid2
-          ? round2(slotPlanTyres * curingTimeHours)
-          : 0;
+      const loadingTimes = computeLoadingSchedule(
+        p.startTime || "",
+        maxCuringMinutes
+      );
+      const scheduledCount = loadingTimes.length;
 
-        pressTyres += slotPlanTyres;
-        pressWeight = round2(pressWeight + slotPlanWeight);
-        if (slotPlanHours > maxHours) maxHours = slotPlanHours;
-
+      let pressTyres = 0;
+      const updatedSlots = p.slots.map((s) => {
+        const effectiveNoOfTyres =
+          scheduledCount > 0 ? scheduledCount : s.noOfTyres;
+        if (s.live.pid2) {
+          pressTyres += effectiveNoOfTyres;
+        }
         return {
           ...s,
-          curingTimeHours,
-          greenTyreWeight,
-          slotPlanTyres,
-          slotPlanWeight,
-          slotPlanHours,
+          curingTimeMinutes: s.live.curingTimeMinutes,
+          curingTimeHours: s.live.curingTimeHours,
+          greenTyreWeight: s.live.greenTyreWeight,
+          noOfTyres: effectiveNoOfTyres,
         };
       });
 
       lineTyres += pressTyres;
-      lineWeight = round2(lineWeight + pressWeight);
+      lineWeight = round3(lineWeight + pressWeight);
 
       return {
         ...p,
+        maxCuringMinutes,
+        loadingTimes,
         slots: updatedSlots,
         totalPlanTyres: pressTyres,
-        totalPlanWeight: pressWeight,
-        maxPlanHours: maxHours,
-        estEndTime: computeEstEndTime(p.startTime, maxHours),
+        totalPlanWeight: round2(pressWeight),
       };
     });
 
@@ -194,7 +193,7 @@ function recomputeLines(lines: LivePlanLineView[]): {
       ...line,
       pressCount: updatedPresses.length,
       totalPlanTyres: lineTyres,
-      totalPlanWeight: lineWeight,
+      totalPlanWeight: round2(lineWeight),
       presses: updatedPresses,
     };
   });
@@ -391,10 +390,12 @@ function SlotLookupCells({
 
 function SlotQtyInput({
   noOfTyres,
+  autoFromSchedule,
   canEdit,
   onSaveQty,
 }: {
   noOfTyres: number;
+  autoFromSchedule: boolean;
   canEdit: boolean;
   onSaveQty: (qty: number) => void;
 }) {
@@ -415,9 +416,20 @@ function SlotQtyInput({
     }
   }
 
-  if (!canEdit) {
+  if (autoFromSchedule || !canEdit) {
     return (
-      <span className="font-bold text-slate-800 dark:text-slate-200 tabular-nums">
+      <span
+        title={
+          autoFromSchedule
+            ? "Auto count from Press Loading Times"
+            : undefined
+        }
+        className={`inline-block rounded px-1.5 py-0.5 font-extrabold tabular-nums ${
+          autoFromSchedule
+            ? "bg-emerald-600/15 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300"
+            : "text-slate-800 dark:text-slate-200"
+        }`}
+      >
         {fmtNum(noOfTyres)}
       </span>
     );
@@ -470,7 +482,6 @@ export default function LivePlanTab({
   const [editingPressKey, setEditingPressKey] = useState<string | null>(null);
   const [editPressNameVal, setEditPressNameVal] = useState("");
 
-  // Serialized async persistence queue so rapid clicks never race or block UI
   const mutationQueueRef = useRef<Promise<void>>(Promise.resolve());
 
   const loadPlan = useCallback(async () => {
@@ -539,6 +550,7 @@ export default function LivePlanTab({
           tyreName: "Not found in sheet",
           totalProdBalance: null,
           thisMonthProdBalance: null,
+          curingTimeMinutes: 0,
           curingTimeHours: 0,
           greenTyreWeight: 0,
         };
@@ -548,6 +560,7 @@ export default function LivePlanTab({
         tyreName: match.tyreName,
         totalProdBalance: match.totalProdBalance,
         thisMonthProdBalance: match.thisMonthProdBalance,
+        curingTimeMinutes: match.curingTimeMinutes,
         curingTimeHours: match.curingTimeHours,
         greenTyreWeight: match.greenTyreWeight,
       };
@@ -628,12 +641,10 @@ export default function LivePlanTab({
         slotId: `${pressId}-s${idx + 1}`,
         live: emptyMouldSlotView(),
         changing: emptyMouldSlotView(),
+        curingTimeMinutes: 0,
         curingTimeHours: 0,
         greenTyreWeight: 0,
         noOfTyres: 5,
-        slotPlanTyres: 0,
-        slotPlanWeight: 0,
-        slotPlanHours: 0,
       })
     );
     applyOptimistic((prev) =>
@@ -647,10 +658,10 @@ export default function LivePlanTab({
                   pressId,
                   pressName,
                   startTime: "",
-                  estEndTime: "",
+                  maxCuringMinutes: 0,
+                  loadingTimes: [],
                   totalPlanTyres: 0,
                   totalPlanWeight: 0,
-                  maxPlanHours: 0,
                   slots: defaultSlots,
                 },
               ],
@@ -714,12 +725,13 @@ export default function LivePlanTab({
                           slotId,
                           live: emptyMouldSlotView(),
                           changing: emptyMouldSlotView(),
+                          curingTimeMinutes: 0,
                           curingTimeHours: 0,
                           greenTyreWeight: 0,
-                          noOfTyres: 5,
-                          slotPlanTyres: 0,
-                          slotPlanWeight: 0,
-                          slotPlanHours: 0,
+                          noOfTyres:
+                            p.loadingTimes.length > 0
+                              ? p.loadingTimes.length
+                              : 5,
                         },
                       ],
                     }
@@ -1237,7 +1249,7 @@ export default function LivePlanTab({
               )}
             </div>
 
-            {/* Wide Side-by-Side Table: LIVE RUNNING | MOULD CHANGING | C.TIME/WT/NO | PRESS PLAN */}
+            {/* Wide Side-by-Side Table: LIVE RUNNING | MOULD CHANGING | SPECS & QTY | PRESS TOTALS & LOADING SCHEDULE */}
             <div className="overflow-x-auto">
               <table className="w-max min-w-full text-left text-[11px] border-collapse">
                 <thead>
@@ -1265,10 +1277,10 @@ export default function LivePlanTab({
                       Mould Specs &amp; Qty
                     </th>
                     <th
-                      colSpan={3}
+                      colSpan={4}
                       className="bg-indigo-100/90 dark:bg-indigo-950/80 px-3 py-1.5 text-center text-indigo-900 dark:text-indigo-200"
                     >
-                      Press Plan Totals &amp; Schedule
+                      Press Plan &amp; Day Loading Schedule
                     </th>
                   </tr>
 
@@ -1308,7 +1320,7 @@ export default function LivePlanTab({
 
                     {/* Specs & Qty (from LIVE RUNNING) */}
                     <th className="px-2 py-2 font-bold text-right whitespace-nowrap">
-                      C. Time (Hrs)
+                      C. Time
                     </th>
                     <th className="px-2 py-2 font-bold text-right whitespace-nowrap">
                       Green Wt (kg)
@@ -1322,7 +1334,7 @@ export default function LivePlanTab({
                       </th>
                     )}
 
-                    {/* Press Totals */}
+                    {/* Press Totals & Schedule */}
                     <th className="px-2 py-2 font-bold text-right whitespace-nowrap bg-indigo-50/70 dark:bg-indigo-950/40 text-indigo-900 dark:text-indigo-200">
                       Total Plan Tyres
                     </th>
@@ -1330,7 +1342,10 @@ export default function LivePlanTab({
                       Total Plan Wt
                     </th>
                     <th className="px-2.5 py-2 font-bold whitespace-nowrap">
-                      Start Time / Finish
+                      Start Time
+                    </th>
+                    <th className="px-2.5 py-2 font-bold whitespace-nowrap min-w-[290px]">
+                      Loading Times (Before 07:00 AM)
                     </th>
                   </tr>
                 </thead>
@@ -1339,7 +1354,7 @@ export default function LivePlanTab({
                   {line.presses.length === 0 ? (
                     <tr>
                       <td
-                        colSpan={canEdit ? 16 : 15}
+                        colSpan={canEdit ? 17 : 16}
                         className="px-4 py-8 text-center text-slate-500 dark:text-slate-400"
                       >
                         No presses in this line yet. Click &ldquo;Add Press&rdquo; above.
@@ -1350,11 +1365,20 @@ export default function LivePlanTab({
                       const editKey = `${line.lineId}::${press.pressId}`;
                       const isRenamingPress = editingPressKey === editKey;
                       const spanCount = Math.max(press.slots.length, 1);
+                      const hasAutoSchedule = press.loadingTimes.length > 0;
+                      const isCustomStart =
+                        press.startTime &&
+                        !START_TIME_OPTIONS.some(
+                          (o) => o.value === press.startTime
+                        );
 
                       return (
                         <React.Fragment key={press.pressId}>
                           {press.slots.map((slot, sIdx) => {
                             const isFirst = sIdx === 0;
+                            const cTimeHMM = formatDurationHMM(
+                              slot.curingTimeMinutes
+                            );
                             return (
                               <tr
                                 key={slot.slotId}
@@ -1555,16 +1579,11 @@ export default function LivePlanTab({
                                   )}
                                 </td>
 
-                                {/* C. TIME (HOURS) from LIVE RUNNING */}
+                                {/* C. TIME (H:MM format matching Excel) */}
                                 <td className="px-2 py-1.5 text-right tabular-nums bg-amber-50/40 dark:bg-amber-950/15 whitespace-nowrap">
-                                  {slot.curingTimeHours > 0 ? (
-                                    <span
-                                      title={fmtHoursAsClock(
-                                        slot.curingTimeHours
-                                      )}
-                                      className="font-bold text-amber-800 dark:text-amber-200"
-                                    >
-                                      {fmtNum(slot.curingTimeHours)}
+                                  {cTimeHMM ? (
+                                    <span className="font-extrabold text-amber-800 dark:text-amber-200">
+                                      {cTimeHMM}
                                     </span>
                                   ) : (
                                     <span className="text-slate-400">-</span>
@@ -1580,10 +1599,13 @@ export default function LivePlanTab({
                                   )}
                                 </td>
 
-                                {/* No of Tyre (default 5, editable per slot) */}
+                                {/* No of Tyre (auto = loadingTimes.length when scheduled, else editable default 5) */}
                                 <td className="px-2 py-1.5 text-right tabular-nums">
                                   <SlotQtyInput
                                     noOfTyres={slot.noOfTyres}
+                                    autoFromSchedule={
+                                      hasAutoSchedule && Boolean(slot.live.pid2)
+                                    }
                                     canEdit={canEdit}
                                     onSaveQty={(qty) =>
                                       handleUpdateSlot(
@@ -1622,7 +1644,7 @@ export default function LivePlanTab({
                                   </td>
                                 )}
 
-                                {/* Press Totals & Start Time (Merged across slots of this Press) */}
+                                {/* Press Totals, Start Time, & Loading Times (Merged across slots) */}
                                 {isFirst && (
                                   <>
                                     <td
@@ -1647,32 +1669,93 @@ export default function LivePlanTab({
                                       rowSpan={spanCount}
                                       className="px-2.5 py-2 align-middle whitespace-nowrap border-l border-slate-200 dark:border-slate-800"
                                     >
-                                      <div className="flex flex-col gap-1">
-                                        {canEdit ? (
-                                          <input
-                                            type="time"
-                                            value={press.startTime}
-                                            onChange={(e) =>
-                                              handleUpdatePress(
-                                                line.lineId,
-                                                press.pressId,
-                                                { startTime: e.target.value }
+                                      {canEdit ? (
+                                        <select
+                                          value={press.startTime}
+                                          onChange={(e) =>
+                                            handleUpdatePress(
+                                              line.lineId,
+                                              press.pressId,
+                                              { startTime: e.target.value }
+                                            )
+                                          }
+                                          className="rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 py-1 text-[11px] font-semibold text-slate-900 dark:text-white focus:border-indigo-500 focus:outline-none cursor-pointer"
+                                        >
+                                          <option value="">-- Select --</option>
+                                          {isCustomStart && (
+                                            <option value={press.startTime}>
+                                              {press.startTime}
+                                            </option>
+                                          )}
+                                          {START_TIME_OPTIONS.map((opt) => (
+                                            <option
+                                              key={opt.value}
+                                              value={opt.value}
+                                            >
+                                              {opt.label}
+                                            </option>
+                                          ))}
+                                        </select>
+                                      ) : (
+                                        <span className="font-mono font-semibold text-slate-800 dark:text-slate-200">
+                                          {START_TIME_OPTIONS.find(
+                                            (o) => o.value === press.startTime
+                                          )?.label ||
+                                            press.startTime ||
+                                            "-"}
+                                        </span>
+                                      )}
+                                    </td>
+
+                                    {/* Auto Day Loading Schedule Cell */}
+                                    <td
+                                      rowSpan={spanCount}
+                                      className="px-2.5 py-2 align-middle border-l border-slate-200 dark:border-slate-800 min-w-[290px] max-w-[380px]"
+                                    >
+                                      {hasAutoSchedule ? (
+                                        <div className="space-y-1">
+                                          <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                                            <span className="inline-flex items-center rounded bg-emerald-600/15 dark:bg-emerald-500/20 px-1.5 py-0.5 font-extrabold text-emerald-700 dark:text-emerald-300">
+                                              {press.loadingTimes.length}{" "}
+                                              Loadings
+                                            </span>
+                                            <span className="text-slate-500 dark:text-slate-400 font-medium">
+                                              Max C.T:{" "}
+                                              {formatDurationHMM(
+                                                press.maxCuringMinutes
+                                              )}{" "}
+                                              + {HANDLING_TIME_MINUTES}m
+                                            </span>
+                                          </div>
+                                          <div className="flex flex-wrap gap-1">
+                                            {press.loadingTimes.map(
+                                              (lt, idx) => (
+                                                <span
+                                                  key={`${press.pressId}-lt-${idx}`}
+                                                  className={`inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-semibold tabular-nums ${
+                                                    lt.isNextDay
+                                                      ? "bg-violet-500/15 dark:bg-violet-500/25 text-violet-800 dark:text-violet-200 border border-violet-300/60 dark:border-violet-700/60"
+                                                      : "bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700"
+                                                  }`}
+                                                  title={
+                                                    lt.isNextDay
+                                                      ? `Loading #${idx + 1} (Next Day)`
+                                                      : `Loading #${idx + 1}`
+                                                  }
+                                                >
+                                                  {lt.timeLabel}
+                                                </span>
                                               )
-                                            }
-                                            className="rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-1.5 py-1 text-[11px] font-semibold text-slate-900 dark:text-white focus:border-indigo-500 focus:outline-none"
-                                          />
-                                        ) : (
-                                          <span className="font-mono font-semibold text-slate-800 dark:text-slate-200">
-                                            {press.startTime || "-"}
-                                          </span>
-                                        )}
-                                        {press.estEndTime && (
-                                          <span className="text-[10px] font-bold text-indigo-700 dark:text-indigo-300">
-                                            End: {press.estEndTime} (
-                                            {fmtNum(press.maxPlanHours)}h)
-                                          </span>
-                                        )}
-                                      </div>
+                                            )}
+                                          </div>
+                                        </div>
+                                      ) : (
+                                        <span className="text-[10px] text-slate-400 dark:text-slate-500">
+                                          {press.startTime
+                                            ? "Assign LIVE RUNNING mould to calculate"
+                                            : "Select Start Time (07:00 AM - 12:00 PM)"}
+                                        </span>
+                                      )}
                                     </td>
                                   </>
                                 )}

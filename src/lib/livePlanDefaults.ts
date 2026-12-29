@@ -4,6 +4,9 @@ export interface DefaultPressLineSpec {
   presses: string[];
 }
 
+export const HANDLING_TIME_MINUTES = 20;
+export const NEXT_DAY_CUTOFF_MINUTES = 31 * 60; // 07:00 AM next day (strictly before 07:00 AM)
+
 export const DEFAULT_PRESS_LINES: DefaultPressLineSpec[] = [
   {
     lineId: "line-01",
@@ -80,4 +83,66 @@ export function makeId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random()
     .toString(36)
     .slice(2, 7)}`;
+}
+
+export function formatDurationHMM(totalMinutes: number): string {
+  if (!Number.isFinite(totalMinutes) || totalMinutes <= 0) return "";
+  const mins = Math.round(totalMinutes);
+  const hh = Math.floor(mins / 60);
+  const mm = mins % 60;
+  return `${hh}:${String(mm).padStart(2, "0")}`;
+}
+
+export function formatClock12h(totalMinutesSinceMidnight: number): string {
+  const norm = ((Math.round(totalMinutesSinceMidnight) % 1440) + 1440) % 1440;
+  const h24 = Math.floor(norm / 60);
+  const mm = norm % 60;
+  const period = h24 >= 12 ? "PM" : "AM";
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  return `${String(h12).padStart(2, "0")}:${String(mm).padStart(2, "0")} ${period}`;
+}
+
+export const START_TIME_OPTIONS: Array<{ value: string; label: string }> = (() => {
+  const opts: Array<{ value: string; label: string }> = [];
+  // 07:00 AM (420 min) through 12:00 PM (720 min) in 10-minute increments
+  for (let m = 7 * 60; m <= 12 * 60; m += 10) {
+    const hh = String(Math.floor(m / 60)).padStart(2, "0");
+    const mm = String(m % 60).padStart(2, "0");
+    opts.push({
+      value: `${hh}:${mm}`,
+      label: formatClock12h(m),
+    });
+  }
+  return opts;
+})();
+
+export interface LoadingTimeItem {
+  timeLabel: string;
+  isNextDay: boolean;
+}
+
+/**
+ * Generates press loading times starting from Start Time + 20m handling time,
+ * stepping by (maxCuringMinutes + 20m handling time) until before 07:00 AM next day.
+ */
+export function computeLoadingSchedule(
+  startTimeHHMM: string,
+  maxCuringMinutes: number
+): LoadingTimeItem[] {
+  if (!startTimeHHMM || !/^\d{2}:\d{2}$/.test(startTimeHHMM)) return [];
+  if (!Number.isFinite(maxCuringMinutes) || maxCuringMinutes <= 0) return [];
+
+  const [hh, mm] = startTimeHHMM.split(":").map(Number);
+  const startMin = hh * 60 + mm;
+  const stepMin = maxCuringMinutes + HANDLING_TIME_MINUTES;
+  const firstLoading = startMin + HANDLING_TIME_MINUTES;
+
+  const schedule: LoadingTimeItem[] = [];
+  for (let t = firstLoading; t < NEXT_DAY_CUTOFF_MINUTES; t += stepMin) {
+    schedule.push({
+      timeLabel: formatClock12h(t),
+      isNextDay: t >= 1440,
+    });
+  }
+  return schedule;
 }

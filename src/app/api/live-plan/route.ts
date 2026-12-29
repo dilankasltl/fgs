@@ -3,7 +3,12 @@ import type { Db } from "mongodb";
 import { getDb } from "@/lib/mongodb";
 import { getSessionUser } from "@/lib/auth";
 import type { TyreBalanceRow } from "@/lib/excelParser";
-import { DEFAULT_PRESS_LINES, makeId } from "@/lib/livePlanDefaults";
+import {
+  computeLoadingSchedule,
+  DEFAULT_PRESS_LINES,
+  type LoadingTimeItem,
+  makeId,
+} from "@/lib/livePlanDefaults";
 
 export const dynamic = "force-dynamic";
 
@@ -17,10 +22,9 @@ export interface StoredMouldSlotDoc {
 export interface StoredPressDoc {
   pressId: string;
   pressName: string;
-  startTime: string; // HH:MM
+  startTime: string; // HH:MM (e.g. "08:40")
   default4Applied?: boolean;
   slots: StoredMouldSlotDoc[];
-  // Legacy fields kept optional for backward-compatible migration
   livePid2?: string;
   changingPid2?: string;
   noOfTyres?: number;
@@ -40,6 +44,7 @@ export interface MouldSlotView {
   tyreName: string;
   totalProdBalance: number | null;
   thisMonthProdBalance: number | null;
+  curingTimeMinutes: number;
   curingTimeHours: number;
   greenTyreWeight: number;
 }
@@ -48,22 +53,20 @@ export interface LivePlanSlotView {
   slotId: string;
   live: MouldSlotView;
   changing: MouldSlotView;
+  curingTimeMinutes: number;
   curingTimeHours: number;
   greenTyreWeight: number;
   noOfTyres: number;
-  slotPlanTyres: number;
-  slotPlanWeight: number;
-  slotPlanHours: number;
 }
 
 export interface LivePlanPressView {
   pressId: string;
   pressName: string;
   startTime: string;
-  estEndTime: string;
+  maxCuringMinutes: number;
+  loadingTimes: LoadingTimeItem[];
   totalPlanTyres: number;
   totalPlanWeight: number;
-  maxPlanHours: number;
   slots: LivePlanSlotView[];
 }
 
@@ -85,16 +88,14 @@ function round3(n: number): number {
   return Math.round(n * 1000) / 1000;
 }
 
-function computeEstEndTime(startTime: string, hours: number): string {
-  if (!startTime || !/^\d{2}:\d{2}$/.test(startTime) || hours <= 0) return "";
-  const [hh, mm] = startTime.split(":").map(Number);
-  const startMin = hh * 60 + mm;
-  const endTotalMin = startMin + Math.round(hours * 60);
-  const dayOffset = Math.floor(endTotalMin / 1440);
-  const remMin = ((endTotalMin % 1440) + 1440) % 1440;
-  const endH = String(Math.floor(remMin / 60)).padStart(2, "0");
-  const endM = String(remMin % 60).padStart(2, "0");
-  return dayOffset > 0 ? `${endH}:${endM} (+${dayOffset}d)` : `${endH}:${endM}`;
+function getTyreCuringMinutes(t: TyreBalanceRow): number {
+  if (typeof t.curingTimeMinutes === "number" && t.curingTimeMinutes > 0) {
+    return Math.round(t.curingTimeMinutes);
+  }
+  if (typeof t.curingTimeHours === "number" && t.curingTimeHours > 0) {
+    return Math.round(t.curingTimeHours * 60);
+  }
+  return 0;
 }
 
 function buildDefaultSlots(pressId: string, count = 4): StoredMouldSlotDoc[] {
@@ -203,6 +204,7 @@ export async function GET() {
               tyreName: 1,
               totalProdBalance: 1,
               thisMonthProdBalance: 1,
+              curingTimeMinutes: 1,
               curingTimeHours: 1,
               greenTyreWeight: 1,
               originalMouldSize: 1,
@@ -224,12 +226,14 @@ export async function GET() {
       if (stripped && !byShortPid.has(stripped)) {
         byShortPid.set(stripped, t);
       }
+      const curingTimeMinutes = getTyreCuringMinutes(t);
       catalog.push({
         pid2: t.pid2.trim(),
         tyreName: (t.tyreName || "").trim(),
         totalProdBalance: t.totalProdBalance ?? 0,
         thisMonthProdBalance: t.thisMonthProdBalance ?? 0,
-        curingTimeHours: round2(t.curingTimeHours ?? 0),
+        curingTimeMinutes,
+        curingTimeHours: round2(curingTimeMinutes / 60),
         greenTyreWeight: round3(t.greenTyreWeight ?? 0),
         originalMouldSize: (t.originalMouldSize || "").trim(),
       });
@@ -243,6 +247,7 @@ export async function GET() {
           tyreName: "",
           totalProdBalance: null,
           thisMonthProdBalance: null,
+          curingTimeMinutes: 0,
           curingTimeHours: 0,
           greenTyreWeight: 0,
         };
@@ -258,16 +263,19 @@ export async function GET() {
           tyreName: "Not found in sheet",
           totalProdBalance: null,
           thisMonthProdBalance: null,
+          curingTimeMinutes: 0,
           curingTimeHours: 0,
           greenTyreWeight: 0,
         };
       }
+      const curingTimeMinutes = getTyreCuringMinutes(match);
       return {
         pid2: match.pid2.trim(),
         tyreName: (match.tyreName || "").trim(),
         totalProdBalance: match.totalProdBalance ?? 0,
         thisMonthProdBalance: match.thisMonthProdBalance ?? 0,
-        curingTimeHours: round2(match.curingTimeHours ?? 0),
+        curingTimeMinutes,
+        curingTimeHours: round2(curingTimeMinutes / 60),
         greenTyreWeight: round3(match.greenTyreWeight ?? 0),
       };
     }
@@ -278,54 +286,62 @@ export async function GET() {
 
       const presses: LivePlanPressView[] = (line.presses || []).map((p) => {
         const rawSlots = normalizePressSlots(p);
-        let pressTotalTyres = 0;
+        const resolved = rawSlots.map((s) => ({
+          slotId: s.slotId,
+          live: resolveSlot(s.livePid2),
+          changing: resolveSlot(s.changingPid2),
+          storedNoOfTyres: s.noOfTyres,
+        }));
+
+        let maxCuringMinutes = 0;
         let pressTotalWeight = 0;
-        let maxPlanHours = 0;
 
-        const slots: LivePlanSlotView[] = rawSlots.map((s) => {
-          const live = resolveSlot(s.livePid2);
-          const changing = resolveSlot(s.changingPid2);
-          const noOfTyres = s.noOfTyres;
-          const curingTimeHours = live.curingTimeHours;
-          const greenTyreWeight = live.greenTyreWeight;
-          const slotPlanTyres = live.pid2 ? noOfTyres : 0;
-          const slotPlanWeight = live.pid2
-            ? round2(slotPlanTyres * greenTyreWeight)
-            : 0;
-          const slotPlanHours = live.pid2
-            ? round2(slotPlanTyres * curingTimeHours)
-            : 0;
-
-          pressTotalTyres += slotPlanTyres;
-          pressTotalWeight = round2(pressTotalWeight + slotPlanWeight);
-          if (slotPlanHours > maxPlanHours) {
-            maxPlanHours = slotPlanHours;
+        for (const r of resolved) {
+          if (r.live.pid2) {
+            if (r.live.curingTimeMinutes > maxCuringMinutes) {
+              maxCuringMinutes = r.live.curingTimeMinutes;
+            }
+            // Total Plan Wt = sum of Green Wt (kg) for active moulds in this press
+            pressTotalWeight = round3(pressTotalWeight + r.live.greenTyreWeight);
           }
+        }
 
+        const loadingTimes = computeLoadingSchedule(
+          p.startTime || "",
+          maxCuringMinutes
+        );
+        const scheduledCount = loadingTimes.length;
+
+        let pressTotalTyres = 0;
+        const slots: LivePlanSlotView[] = resolved.map((r) => {
+          const isAssigned = Boolean(r.live.pid2);
+          const effectiveNoOfTyres =
+            scheduledCount > 0 ? scheduledCount : r.storedNoOfTyres;
+          if (isAssigned) {
+            pressTotalTyres += effectiveNoOfTyres;
+          }
           return {
-            slotId: s.slotId,
-            live,
-            changing,
-            curingTimeHours,
-            greenTyreWeight,
-            noOfTyres,
-            slotPlanTyres,
-            slotPlanWeight,
-            slotPlanHours,
+            slotId: r.slotId,
+            live: r.live,
+            changing: r.changing,
+            curingTimeMinutes: r.live.curingTimeMinutes,
+            curingTimeHours: r.live.curingTimeHours,
+            greenTyreWeight: r.live.greenTyreWeight,
+            noOfTyres: effectiveNoOfTyres,
           };
         });
 
         lineTotalTyres += pressTotalTyres;
-        lineTotalWeight = round2(lineTotalWeight + pressTotalWeight);
+        lineTotalWeight = round3(lineTotalWeight + pressTotalWeight);
 
         return {
           pressId: p.pressId,
           pressName: p.pressName,
           startTime: p.startTime || "",
-          estEndTime: computeEstEndTime(p.startTime || "", maxPlanHours),
+          maxCuringMinutes,
+          loadingTimes,
           totalPlanTyres: pressTotalTyres,
-          totalPlanWeight: pressTotalWeight,
-          maxPlanHours,
+          totalPlanWeight: round2(pressTotalWeight),
           slots,
         };
       });
@@ -336,7 +352,7 @@ export async function GET() {
         sortOrder: line.sortOrder,
         pressCount: presses.length,
         totalPlanTyres: lineTotalTyres,
-        totalPlanWeight: lineTotalWeight,
+        totalPlanWeight: round2(lineTotalWeight),
         presses,
       };
     });
@@ -608,6 +624,7 @@ export async function POST(req: NextRequest) {
         { lineId, "presses.pressId": pressId },
         {
           $set: {
+            "presses.$.default4Applied": true,
             "presses.$.slots": slots,
             updatedBy: session.user.username,
             updatedAt: now,
@@ -629,7 +646,10 @@ export async function POST(req: NextRequest) {
       const slots = normalizePressSlots(existingPress);
       const slotIdx = slots.findIndex((s) => s.slotId === slotId);
       if (slotIdx === -1) {
-        return NextResponse.json({ error: "Mould slot not found." }, { status: 404 });
+        return NextResponse.json(
+          { error: "Mould slot not found." },
+          { status: 404 }
+        );
       }
 
       const nextSlot = { ...slots[slotIdx] };
@@ -655,6 +675,7 @@ export async function POST(req: NextRequest) {
         { lineId, "presses.pressId": pressId },
         {
           $set: {
+            "presses.$.default4Applied": true,
             "presses.$.slots": slots,
             updatedBy: session.user.username,
             updatedAt: now,
@@ -676,7 +697,10 @@ export async function POST(req: NextRequest) {
       const slots = normalizePressSlots(existingPress);
       const slotIdx = slots.findIndex((s) => s.slotId === slotId);
       if (slotIdx === -1) {
-        return NextResponse.json({ error: "Mould slot not found." }, { status: 404 });
+        return NextResponse.json(
+          { error: "Mould slot not found." },
+          { status: 404 }
+        );
       }
       if (!slots[slotIdx].changingPid2) {
         return NextResponse.json(
@@ -694,6 +718,7 @@ export async function POST(req: NextRequest) {
         { lineId, "presses.pressId": pressId },
         {
           $set: {
+            "presses.$.default4Applied": true,
             "presses.$.slots": slots,
             updatedBy: session.user.username,
             updatedAt: now,

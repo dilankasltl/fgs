@@ -28,6 +28,7 @@ function tyreEqual(a: TyreBalanceRow, b: TyreBalanceRow): boolean {
     a.thisMonthReqPcs === b.thisMonthReqPcs &&
     a.availableStock === b.availableStock &&
     (a.originalMouldSize || "") === (b.originalMouldSize || "") &&
+    (a.curingTimeMinutes || 0) === (b.curingTimeMinutes || 0) &&
     (a.curingTimeHours || 0) === (b.curingTimeHours || 0) &&
     (a.greenTyreWeight || 0) === (b.greenTyreWeight || 0)
   );

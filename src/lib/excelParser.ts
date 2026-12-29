@@ -12,6 +12,7 @@ export interface TyreBalanceRow {
   thisMonthReqPcs: number;
   availableStock: number;
   originalMouldSize: string;
+  curingTimeMinutes?: number;
   curingTimeHours?: number;
   greenTyreWeight?: number;
 }
@@ -531,10 +532,16 @@ export async function parseOrderBalanceBuffer(
     if (!pid2 && !tyreName) return;
 
     const rawCuring = toNumber(rowMap.get(colCuringTime));
+    const curingTimeMinutes =
+      rawCuring > 0
+        ? rawCuring < 1
+          ? Math.round(rawCuring * 1440)
+          : Math.round(rawCuring * 60)
+        : 0;
     const curingTimeHours =
-      rawCuring > 0 && rawCuring < 1
-        ? Math.round(rawCuring * 24 * 100) / 100
-        : Math.round(rawCuring * 100) / 100;
+      curingTimeMinutes > 0
+        ? Math.round((curingTimeMinutes / 60) * 100) / 100
+        : 0;
     const greenTyreWeight =
       Math.round(toNumber(rowMap.get(colGreenWeight)) * 1000) / 1000;
 
@@ -550,6 +557,7 @@ export async function parseOrderBalanceBuffer(
       thisMonthReqPcs: toNumber(rowMap.get(colThisMonthReq)),
       availableStock: toNumber(rowMap.get(colAvailStock)),
       originalMouldSize: toText(rowMap.get(colOriginalMouldSize)),
+      curingTimeMinutes,
       curingTimeHours,
       greenTyreWeight,
     };
