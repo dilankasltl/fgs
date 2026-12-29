@@ -7,13 +7,22 @@ import { DEFAULT_PRESS_LINES, makeId } from "@/lib/livePlanDefaults";
 
 export const dynamic = "force-dynamic";
 
-export interface StoredPressDoc {
-  pressId: string;
-  pressName: string;
+export interface StoredMouldSlotDoc {
+  slotId: string;
   livePid2: string;
   changingPid2: string;
   noOfTyres: number;
+}
+
+export interface StoredPressDoc {
+  pressId: string;
+  pressName: string;
   startTime: string; // HH:MM
+  slots: StoredMouldSlotDoc[];
+  // Legacy fields kept optional for backward-compatible migration
+  livePid2?: string;
+  changingPid2?: string;
+  noOfTyres?: number;
 }
 
 export interface StoredPressLineDoc {
@@ -34,19 +43,27 @@ export interface MouldSlotView {
   greenTyreWeight: number;
 }
 
+export interface LivePlanSlotView {
+  slotId: string;
+  live: MouldSlotView;
+  changing: MouldSlotView;
+  curingTimeHours: number;
+  greenTyreWeight: number;
+  noOfTyres: number;
+  slotPlanTyres: number;
+  slotPlanWeight: number;
+  slotPlanHours: number;
+}
+
 export interface LivePlanPressView {
   pressId: string;
   pressName: string;
-  live: MouldSlotView;
-  changing: MouldSlotView;
-  noOfTyres: number;
-  curingTimeHours: number;
-  greenTyreWeight: number;
-  totalPlanTyres: number;
-  totalPlanWeight: number;
-  totalPlanHours: number;
   startTime: string;
   estEndTime: string;
+  totalPlanTyres: number;
+  totalPlanWeight: number;
+  maxPlanHours: number;
+  slots: LivePlanSlotView[];
 }
 
 export interface LivePlanLineView {
@@ -79,27 +96,74 @@ function computeEstEndTime(startTime: string, hours: number): string {
   return dayOffset > 0 ? `${endH}:${endM} (+${dayOffset}d)` : `${endH}:${endM}`;
 }
 
+function normalizePressSlots(p: StoredPressDoc): StoredMouldSlotDoc[] {
+  if (Array.isArray(p.slots) && p.slots.length > 0) {
+    return p.slots.map((s, idx) => ({
+      slotId: s.slotId || `${p.pressId}-s${idx + 1}`,
+      livePid2: s.livePid2 || "",
+      changingPid2: s.changingPid2 || "",
+      noOfTyres: typeof s.noOfTyres === "number" && s.noOfTyres >= 0 ? s.noOfTyres : 5,
+    }));
+  }
+  return [
+    {
+      slotId: `${p.pressId}-s1`,
+      livePid2: p.livePid2 || "",
+      changingPid2: p.changingPid2 || "",
+      noOfTyres: typeof p.noOfTyres === "number" && p.noOfTyres >= 0 ? p.noOfTyres : 5,
+    },
+  ];
+}
+
 async function ensureSeededLines(db: Db): Promise<StoredPressLineDoc[]> {
   const col = db.collection<StoredPressLineDoc>("live_plan_lines");
   const existing = await col
     .find({}, { projection: { _id: 0 } })
     .sort({ sortOrder: 1 })
     .toArray();
-  if (existing.length > 0) return existing;
+
+  if (existing.length > 0) {
+    // Migrate any press missing `slots` in-place once
+    let needsMigration = false;
+    for (const line of existing) {
+      for (const p of line.presses || []) {
+        if (!Array.isArray(p.slots) || p.slots.length === 0) {
+          needsMigration = true;
+          p.slots = normalizePressSlots(p);
+        }
+      }
+      if (needsMigration) {
+        await col.updateOne(
+          { lineId: line.lineId },
+          { $set: { presses: line.presses } }
+        );
+        needsMigration = false;
+      }
+    }
+    return existing;
+  }
 
   const now = new Date().toISOString();
   const docs: StoredPressLineDoc[] = DEFAULT_PRESS_LINES.map((line, lIdx) => ({
     lineId: line.lineId,
     name: line.name,
     sortOrder: lIdx + 1,
-    presses: line.presses.map((pName, pIdx) => ({
-      pressId: `${line.lineId}-p${pIdx + 1}`,
-      pressName: pName,
-      livePid2: "",
-      changingPid2: "",
-      noOfTyres: 5,
-      startTime: "",
-    })),
+    presses: line.presses.map((pName, pIdx) => {
+      const pressId = `${line.lineId}-p${pIdx + 1}`;
+      return {
+        pressId,
+        pressName: pName,
+        startTime: "",
+        slots: [
+          {
+            slotId: `${pressId}-s1`,
+            livePid2: "",
+            changingPid2: "",
+            noOfTyres: 5,
+          },
+        ],
+      };
+    }),
     updatedBy: "system",
     updatedAt: now,
   }));
@@ -143,11 +207,16 @@ export async function GET() {
     ]);
 
     const byPid = new Map<string, TyreBalanceRow>();
+    const byShortPid = new Map<string, TyreBalanceRow>();
     const catalog = [];
     for (const t of tyres) {
       const pidKey = (t.pid2 || "").trim().toUpperCase();
       if (!pidKey || byPid.has(pidKey)) continue;
       byPid.set(pidKey, t);
+      const stripped = pidKey.replace(/^P-/i, "");
+      if (stripped && !byShortPid.has(stripped)) {
+        byShortPid.set(stripped, t);
+      }
       catalog.push({
         pid2: t.pid2.trim(),
         tyreName: (t.tyreName || "").trim(),
@@ -171,7 +240,11 @@ export async function GET() {
           greenTyreWeight: 0,
         };
       }
-      const match = byPid.get(trimmed.toUpperCase());
+      const upper = trimmed.toUpperCase();
+      const match =
+        byPid.get(upper) ||
+        byPid.get(`P-${upper}`) ||
+        byShortPid.get(upper.replace(/^P-/i, ""));
       if (!match) {
         return {
           pid2: trimmed,
@@ -197,39 +270,56 @@ export async function GET() {
       let lineTotalWeight = 0;
 
       const presses: LivePlanPressView[] = (line.presses || []).map((p) => {
-        const live = resolveSlot(p.livePid2);
-        const changing = resolveSlot(p.changingPid2);
-        const noOfTyres =
-          typeof p.noOfTyres === "number" && p.noOfTyres >= 0 ? p.noOfTyres : 5;
+        const rawSlots = normalizePressSlots(p);
+        let pressTotalTyres = 0;
+        let pressTotalWeight = 0;
+        let maxPlanHours = 0;
 
-        const curingTimeHours = live.curingTimeHours;
-        const greenTyreWeight = live.greenTyreWeight;
+        const slots: LivePlanSlotView[] = rawSlots.map((s) => {
+          const live = resolveSlot(s.livePid2);
+          const changing = resolveSlot(s.changingPid2);
+          const noOfTyres = s.noOfTyres;
+          const curingTimeHours = live.curingTimeHours;
+          const greenTyreWeight = live.greenTyreWeight;
+          const slotPlanTyres = live.pid2 ? noOfTyres : 0;
+          const slotPlanWeight = live.pid2
+            ? round2(slotPlanTyres * greenTyreWeight)
+            : 0;
+          const slotPlanHours = live.pid2
+            ? round2(slotPlanTyres * curingTimeHours)
+            : 0;
 
-        const totalPlanTyres = live.pid2 ? noOfTyres : 0;
-        const totalPlanWeight = live.pid2
-          ? round2(totalPlanTyres * greenTyreWeight)
-          : 0;
-        const totalPlanHours = live.pid2
-          ? round2(totalPlanTyres * curingTimeHours)
-          : 0;
-        const estEndTime = computeEstEndTime(p.startTime || "", totalPlanHours);
+          pressTotalTyres += slotPlanTyres;
+          pressTotalWeight = round2(pressTotalWeight + slotPlanWeight);
+          if (slotPlanHours > maxPlanHours) {
+            maxPlanHours = slotPlanHours;
+          }
 
-        lineTotalTyres += totalPlanTyres;
-        lineTotalWeight = round2(lineTotalWeight + totalPlanWeight);
+          return {
+            slotId: s.slotId,
+            live,
+            changing,
+            curingTimeHours,
+            greenTyreWeight,
+            noOfTyres,
+            slotPlanTyres,
+            slotPlanWeight,
+            slotPlanHours,
+          };
+        });
+
+        lineTotalTyres += pressTotalTyres;
+        lineTotalWeight = round2(lineTotalWeight + pressTotalWeight);
 
         return {
           pressId: p.pressId,
           pressName: p.pressName,
-          live,
-          changing,
-          noOfTyres,
-          curingTimeHours,
-          greenTyreWeight,
-          totalPlanTyres,
-          totalPlanWeight,
-          totalPlanHours,
           startTime: p.startTime || "",
-          estEndTime,
+          estEndTime: computeEstEndTime(p.startTime || "", maxPlanHours),
+          totalPlanTyres: pressTotalTyres,
+          totalPlanWeight: pressTotalWeight,
+          maxPlanHours,
+          slots,
         };
       });
 
@@ -247,12 +337,27 @@ export async function GET() {
     const summary = {
       totalLines: lines.length,
       totalPresses: lines.reduce((s, l) => s + l.pressCount, 0),
+      totalSlots: lines.reduce(
+        (s, l) => s + l.presses.reduce((ps, p) => ps + p.slots.length, 0),
+        0
+      ),
       runningAssigned: lines.reduce(
-        (s, l) => s + l.presses.filter((p) => Boolean(p.live.pid2)).length,
+        (s, l) =>
+          s +
+          l.presses.reduce(
+            (ps, p) => ps + p.slots.filter((sl) => Boolean(sl.live.pid2)).length,
+            0
+          ),
         0
       ),
       changingAssigned: lines.reduce(
-        (s, l) => s + l.presses.filter((p) => Boolean(p.changing.pid2)).length,
+        (s, l) =>
+          s +
+          l.presses.reduce(
+            (ps, p) =>
+              ps + p.slots.filter((sl) => Boolean(sl.changing.pid2)).length,
+            0
+          ),
         0
       ),
       totalPlanTyres: lines.reduce((s, l) => s + l.totalPlanTyres, 0),
@@ -365,10 +470,15 @@ export async function POST(req: NextRequest) {
             presses: {
               pressId,
               pressName,
-              livePid2: "",
-              changingPid2: "",
-              noOfTyres: 5,
               startTime: "",
+              slots: [
+                {
+                  slotId: `${pressId}-s1`,
+                  livePid2: "",
+                  changingPid2: "",
+                  noOfTyres: 5,
+                },
+              ],
             },
           },
           $set: { updatedBy: session.user.username, updatedAt: now },
@@ -405,18 +515,16 @@ export async function POST(req: NextRequest) {
           { status: 400 }
         );
       }
-
       const lineDoc = await col.findOne({ lineId });
-      if (!lineDoc) {
-        return NextResponse.json({ error: "Press line not found." }, { status: 404 });
-      }
-      const existingPress = lineDoc.presses.find((p) => p.pressId === pressId);
+      const existingPress = lineDoc?.presses.find((p) => p.pressId === pressId);
       if (!existingPress) {
         return NextResponse.json({ error: "Press not found." }, { status: 404 });
       }
 
-      const updated: StoredPressDoc = { ...existingPress };
-
+      const updated: StoredPressDoc = {
+        ...existingPress,
+        slots: normalizePressSlots(existingPress),
+      };
       if (body?.pressName !== undefined) {
         const pn = String(body.pressName).trim();
         if (!pn) {
@@ -426,22 +534,6 @@ export async function POST(req: NextRequest) {
           );
         }
         updated.pressName = pn;
-      }
-      if (body?.livePid2 !== undefined) {
-        updated.livePid2 = String(body.livePid2).trim();
-      }
-      if (body?.changingPid2 !== undefined) {
-        updated.changingPid2 = String(body.changingPid2).trim();
-      }
-      if (body?.noOfTyres !== undefined) {
-        const n = Number(body.noOfTyres);
-        if (!Number.isFinite(n) || n < 0) {
-          return NextResponse.json(
-            { error: "No of Tyre must be 0 or greater." },
-            { status: 400 }
-          );
-        }
-        updated.noOfTyres = n;
       }
       if (body?.startTime !== undefined) {
         updated.startTime = String(body.startTime).trim();
@@ -457,10 +549,10 @@ export async function POST(req: NextRequest) {
           },
         }
       );
-      return NextResponse.json({ ok: true, press: updated });
+      return NextResponse.json({ ok: true });
     }
 
-    if (action === "swap_to_live") {
+    if (action === "add_slot") {
       const lineId = String(body?.lineId || "").trim();
       const pressId = String(body?.pressId || "").trim();
       const lineDoc = await col.findOne({ lineId });
@@ -468,22 +560,139 @@ export async function POST(req: NextRequest) {
       if (!existingPress) {
         return NextResponse.json({ error: "Press not found." }, { status: 404 });
       }
-      if (!existingPress.changingPid2) {
+      const slots = normalizePressSlots(existingPress);
+      const slotId = makeId("slot");
+      slots.push({
+        slotId,
+        livePid2: "",
+        changingPid2: "",
+        noOfTyres: 5,
+      });
+
+      await col.updateOne(
+        { lineId, "presses.pressId": pressId },
+        {
+          $set: {
+            "presses.$.slots": slots,
+            updatedBy: session.user.username,
+            updatedAt: now,
+          },
+        }
+      );
+      return NextResponse.json({ ok: true, slotId });
+    }
+
+    if (action === "remove_slot") {
+      const lineId = String(body?.lineId || "").trim();
+      const pressId = String(body?.pressId || "").trim();
+      const slotId = String(body?.slotId || "").trim();
+      const lineDoc = await col.findOne({ lineId });
+      const existingPress = lineDoc?.presses.find((p) => p.pressId === pressId);
+      if (!existingPress) {
+        return NextResponse.json({ error: "Press not found." }, { status: 404 });
+      }
+      const slots = normalizePressSlots(existingPress).filter(
+        (s) => s.slotId !== slotId
+      );
+      if (slots.length === 0) {
+        slots.push({
+          slotId: makeId("slot"),
+          livePid2: "",
+          changingPid2: "",
+          noOfTyres: 5,
+        });
+      }
+      await col.updateOne(
+        { lineId, "presses.pressId": pressId },
+        {
+          $set: {
+            "presses.$.slots": slots,
+            updatedBy: session.user.username,
+            updatedAt: now,
+          },
+        }
+      );
+      return NextResponse.json({ ok: true });
+    }
+
+    if (action === "update_slot") {
+      const lineId = String(body?.lineId || "").trim();
+      const pressId = String(body?.pressId || "").trim();
+      const slotId = String(body?.slotId || "").trim();
+      const lineDoc = await col.findOne({ lineId });
+      const existingPress = lineDoc?.presses.find((p) => p.pressId === pressId);
+      if (!existingPress) {
+        return NextResponse.json({ error: "Press not found." }, { status: 404 });
+      }
+      const slots = normalizePressSlots(existingPress);
+      const slotIdx = slots.findIndex((s) => s.slotId === slotId);
+      if (slotIdx === -1) {
+        return NextResponse.json({ error: "Mould slot not found." }, { status: 404 });
+      }
+
+      const nextSlot = { ...slots[slotIdx] };
+      if (body?.livePid2 !== undefined) {
+        nextSlot.livePid2 = String(body.livePid2).trim();
+      }
+      if (body?.changingPid2 !== undefined) {
+        nextSlot.changingPid2 = String(body.changingPid2).trim();
+      }
+      if (body?.noOfTyres !== undefined) {
+        const n = Number(body.noOfTyres);
+        if (!Number.isFinite(n) || n < 0) {
+          return NextResponse.json(
+            { error: "No of Tyre must be 0 or greater." },
+            { status: 400 }
+          );
+        }
+        nextSlot.noOfTyres = n;
+      }
+      slots[slotIdx] = nextSlot;
+
+      await col.updateOne(
+        { lineId, "presses.pressId": pressId },
+        {
+          $set: {
+            "presses.$.slots": slots,
+            updatedBy: session.user.username,
+            updatedAt: now,
+          },
+        }
+      );
+      return NextResponse.json({ ok: true, slot: nextSlot });
+    }
+
+    if (action === "swap_slot_to_live") {
+      const lineId = String(body?.lineId || "").trim();
+      const pressId = String(body?.pressId || "").trim();
+      const slotId = String(body?.slotId || "").trim();
+      const lineDoc = await col.findOne({ lineId });
+      const existingPress = lineDoc?.presses.find((p) => p.pressId === pressId);
+      if (!existingPress) {
+        return NextResponse.json({ error: "Press not found." }, { status: 404 });
+      }
+      const slots = normalizePressSlots(existingPress);
+      const slotIdx = slots.findIndex((s) => s.slotId === slotId);
+      if (slotIdx === -1) {
+        return NextResponse.json({ error: "Mould slot not found." }, { status: 404 });
+      }
+      if (!slots[slotIdx].changingPid2) {
         return NextResponse.json(
           { error: "MOULD CHANGING PID2 is empty." },
           { status: 400 }
         );
       }
-      const updated: StoredPressDoc = {
-        ...existingPress,
-        livePid2: existingPress.changingPid2,
+      slots[slotIdx] = {
+        ...slots[slotIdx],
+        livePid2: slots[slotIdx].changingPid2,
         changingPid2: "",
       };
+
       await col.updateOne(
         { lineId, "presses.pressId": pressId },
         {
           $set: {
-            "presses.$": updated,
+            "presses.$.slots": slots,
             updatedBy: session.user.username,
             updatedAt: now,
           },

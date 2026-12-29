@@ -10,7 +10,7 @@ import {
   Edit3,
   Save,
   X,
-  ArrowUpCircle,
+  ArrowLeft,
   Clock,
   Weight,
   Gauge,
@@ -27,19 +27,27 @@ interface MouldSlotView {
   greenTyreWeight: number;
 }
 
+interface LivePlanSlotView {
+  slotId: string;
+  live: MouldSlotView;
+  changing: MouldSlotView;
+  curingTimeHours: number;
+  greenTyreWeight: number;
+  noOfTyres: number;
+  slotPlanTyres: number;
+  slotPlanWeight: number;
+  slotPlanHours: number;
+}
+
 interface LivePlanPressView {
   pressId: string;
   pressName: string;
-  live: MouldSlotView;
-  changing: MouldSlotView;
-  noOfTyres: number;
-  curingTimeHours: number;
-  greenTyreWeight: number;
-  totalPlanTyres: number;
-  totalPlanWeight: number;
-  totalPlanHours: number;
   startTime: string;
   estEndTime: string;
+  totalPlanTyres: number;
+  totalPlanWeight: number;
+  maxPlanHours: number;
+  slots: LivePlanSlotView[];
 }
 
 interface LivePlanLineView {
@@ -65,6 +73,7 @@ interface CatalogTyre {
 interface LivePlanSummary {
   totalLines: number;
   totalPresses: number;
+  totalSlots?: number;
   runningAssigned: number;
   changingAssigned: number;
   totalPlanTyres: number;
@@ -91,7 +100,7 @@ function fmtHoursAsClock(hours: number): string {
 
 /**
  * Negative balances render in BOLD RED WITHOUT the minus sign;
- * Non-negative balances render in normal black/dark text.
+ * Non-negative balances render in black/white text.
  */
 function renderProdBalance(val: number | null | undefined) {
   if (val === null || val === undefined) {
@@ -99,7 +108,7 @@ function renderProdBalance(val: number | null | undefined) {
   }
   if (val < 0) {
     return (
-      <span className="inline-block rounded-md bg-red-500/10 dark:bg-red-500/15 px-2 py-0.5 font-extrabold text-red-600 dark:text-red-400 tabular-nums">
+      <span className="inline-block rounded bg-red-500/10 dark:bg-red-500/15 px-1.5 py-0.5 font-extrabold text-red-600 dark:text-red-400 tabular-nums">
         {Math.abs(val).toLocaleString()}
       </span>
     );
@@ -111,14 +120,13 @@ function renderProdBalance(val: number | null | undefined) {
   );
 }
 
-interface SlotLookupCellProps {
-  lineId: string;
-  pressId: string;
+interface SlotLookupCellsProps {
   slot: MouldSlotView;
   canEdit: boolean;
   catalogByPid: Map<string, CatalogTyre>;
   catalogByName: Map<string, CatalogTyre>;
   onSavePid: (pid2: string) => Promise<void>;
+  extraPidAction?: React.ReactNode;
 }
 
 function SlotLookupCells({
@@ -127,7 +135,8 @@ function SlotLookupCells({
   catalogByPid,
   catalogByName,
   onSavePid,
-}: SlotLookupCellProps) {
+  extraPidAction,
+}: SlotLookupCellsProps) {
   const [pidInput, setPidInput] = useState(slot.pid2);
   const [nameInput, setNameInput] = useState(slot.tyreName);
   const [saving, setSaving] = useState(false);
@@ -136,6 +145,16 @@ function SlotLookupCells({
     setPidInput(slot.pid2);
     setNameInput(slot.tyreName);
   }, [slot.pid2, slot.tyreName]);
+
+  function findByPidInput(raw: string): CatalogTyre | undefined {
+    const u = raw.trim().toUpperCase();
+    if (!u) return undefined;
+    return (
+      catalogByPid.get(u) ||
+      catalogByPid.get(`P-${u}`) ||
+      catalogByPid.get(u.replace(/^P-/i, ""))
+    );
+  }
 
   async function handlePidChange(val: string) {
     setPidInput(val);
@@ -152,7 +171,7 @@ function SlotLookupCells({
       }
       return;
     }
-    const found = catalogByPid.get(trimmed.toUpperCase());
+    const found = findByPidInput(trimmed);
     if (found) {
       setNameInput(found.tyreName);
       if (found.pid2.toUpperCase() !== slot.pid2.toUpperCase()) {
@@ -168,10 +187,12 @@ function SlotLookupCells({
 
   async function handlePidCommit() {
     const trimmed = pidInput.trim();
-    if (trimmed.toUpperCase() === slot.pid2.toUpperCase()) return;
+    const found = findByPidInput(trimmed);
+    const finalPid = found ? found.pid2 : trimmed;
+    if (finalPid.toUpperCase() === slot.pid2.toUpperCase()) return;
     setSaving(true);
     try {
-      await onSavePid(trimmed);
+      await onSavePid(finalPid);
     } finally {
       setSaving(false);
     }
@@ -216,7 +237,6 @@ function SlotLookupCells({
         setSaving(false);
       }
     } else if (!found && nameInput !== slot.tyreName) {
-      // Revert invalid manual text to stored slot name
       setNameInput(slot.tyreName);
     }
   }
@@ -235,10 +255,10 @@ function SlotLookupCells({
   if (!canEdit) {
     return (
       <>
-        <td className="px-2.5 py-2 font-mono font-bold text-slate-900 dark:text-white whitespace-nowrap">
+        <td className="px-2 py-1.5 font-mono font-bold text-slate-900 dark:text-white whitespace-nowrap">
           {slot.pid2 || <span className="text-slate-400">-</span>}
         </td>
-        <td className="px-2.5 py-2 text-slate-800 dark:text-slate-200 min-w-[210px]">
+        <td className="px-2 py-1.5 text-slate-800 dark:text-slate-200 min-w-[200px] max-w-[260px]">
           {slot.tyreName || <span className="text-slate-400">-</span>}
         </td>
       </>
@@ -247,8 +267,9 @@ function SlotLookupCells({
 
   return (
     <>
-      <td className="px-2 py-1.5 whitespace-nowrap">
-        <div className="relative flex items-center gap-1">
+      <td className="px-1.5 py-1.5 whitespace-nowrap">
+        <div className="flex items-center gap-1">
+          {extraPidAction}
           <input
             type="text"
             list="live-plan-pid2-list"
@@ -259,8 +280,8 @@ function SlotLookupCells({
             onKeyDown={(e) => {
               if (e.key === "Enter") (e.target as HTMLInputElement).blur();
             }}
-            placeholder="PID2..."
-            className="w-28 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 py-1 font-mono text-xs font-semibold text-slate-900 dark:text-white placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none"
+            placeholder="PID2"
+            className="w-24 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-1.5 py-1 font-mono text-[11px] font-semibold text-slate-900 dark:text-white placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none"
           />
           {slot.pid2 && (
             <button
@@ -274,7 +295,7 @@ function SlotLookupCells({
           )}
         </div>
       </td>
-      <td className="px-2 py-1.5 min-w-[230px]">
+      <td className="px-1.5 py-1.5 min-w-[215px]">
         <input
           type="text"
           list="live-plan-tyre-list"
@@ -285,67 +306,61 @@ function SlotLookupCells({
           onKeyDown={(e) => {
             if (e.key === "Enter") (e.target as HTMLInputElement).blur();
           }}
-          placeholder="Type Tyre name or PID2..."
-          className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 py-1 text-xs font-medium text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none"
+          placeholder="Tyre Name..."
+          className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 py-1 text-[11px] font-medium text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none"
         />
       </td>
     </>
   );
 }
 
-interface PressPlanMetricsCellsProps {
-  press: LivePlanPressView;
-  canEdit: boolean;
-  onUpdateNoOfTyres: (qty: number) => Promise<void>;
-  onUpdateStartTime: (startTime: string) => Promise<void>;
-}
-
-function PressPlanNumericCell({
-  press,
+function SlotQtyInput({
+  noOfTyres,
   canEdit,
-  onUpdateNoOfTyres,
-}: Pick<PressPlanMetricsCellsProps, "press" | "canEdit" | "onUpdateNoOfTyres">) {
-  const [val, setVal] = useState(String(press.noOfTyres));
+  onSaveQty,
+}: {
+  noOfTyres: number;
+  canEdit: boolean;
+  onSaveQty: (qty: number) => Promise<void>;
+}) {
+  const [val, setVal] = useState(String(noOfTyres));
 
   useEffect(() => {
-    setVal(String(press.noOfTyres));
-  }, [press.noOfTyres]);
+    setVal(String(noOfTyres));
+  }, [noOfTyres]);
 
   async function commit() {
     const n = Number(val);
     if (!Number.isFinite(n) || n < 0) {
-      setVal(String(press.noOfTyres));
+      setVal(String(noOfTyres));
       return;
     }
-    if (n !== press.noOfTyres) {
-      await onUpdateNoOfTyres(n);
+    if (n !== noOfTyres) {
+      await onSaveQty(n);
     }
   }
 
+  if (!canEdit) {
+    return (
+      <span className="font-bold text-slate-800 dark:text-slate-200 tabular-nums">
+        {fmtNum(noOfTyres)}
+      </span>
+    );
+  }
+
   return (
-    <td
-      rowSpan={2}
-      className="px-2.5 py-2 align-middle text-right tabular-nums border-l border-slate-200 dark:border-slate-800 bg-slate-50/40 dark:bg-slate-900/40"
-    >
-      {canEdit ? (
-        <input
-          type="number"
-          min={0}
-          step="1"
-          value={val}
-          onChange={(e) => setVal(e.target.value)}
-          onBlur={commit}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") (e.target as HTMLInputElement).blur();
-          }}
-          className="w-16 rounded-lg border border-indigo-400 dark:border-indigo-600 bg-white dark:bg-slate-950 px-2 py-1 text-right text-xs font-bold text-slate-900 dark:text-white focus:outline-none"
-        />
-      ) : (
-        <span className="font-bold text-slate-800 dark:text-slate-200">
-          {fmtNum(press.noOfTyres)}
-        </span>
-      )}
-    </td>
+    <input
+      type="number"
+      min={0}
+      step="1"
+      value={val}
+      onChange={(e) => setVal(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+      }}
+      className="w-14 rounded-md border border-indigo-400 dark:border-indigo-600 bg-white dark:bg-slate-950 px-1.5 py-1 text-right text-[11px] font-bold text-slate-900 dark:text-white focus:outline-none"
+    />
   );
 }
 
@@ -356,6 +371,7 @@ export default function LivePlanTab({
   const [summary, setSummary] = useState<LivePlanSummary>({
     totalLines: 0,
     totalPresses: 0,
+    totalSlots: 0,
     runningAssigned: 0,
     changingAssigned: 0,
     totalPlanTyres: 0,
@@ -390,6 +406,7 @@ export default function LivePlanTab({
         data.summary || {
           totalLines: 0,
           totalPresses: 0,
+          totalSlots: 0,
           runningAssigned: 0,
           changingAssigned: 0,
           totalPlanTyres: 0,
@@ -415,7 +432,12 @@ export default function LivePlanTab({
     const byPid = new Map<string, CatalogTyre>();
     const byName = new Map<string, CatalogTyre>();
     for (const item of catalog) {
-      if (item.pid2) byPid.set(item.pid2.toUpperCase(), item);
+      if (item.pid2) {
+        const up = item.pid2.toUpperCase();
+        byPid.set(up, item);
+        const stripped = up.replace(/^P-/i, "");
+        if (stripped && !byPid.has(stripped)) byPid.set(stripped, item);
+      }
       if (item.tyreName) {
         const nameKey = item.tyreName.toUpperCase();
         if (!byName.has(nameKey)) byName.set(nameKey, item);
@@ -446,22 +468,23 @@ export default function LivePlanTab({
       .filter((l) => selectedLineId === "all" || l.lineId === selectedLineId)
       .map((l) => {
         if (!q) return l;
-        const lineNameMatches = l.name.toLowerCase().includes(q);
-        if (lineNameMatches) return l;
+        if (l.name.toLowerCase().includes(q)) return l;
         const matchedPresses = l.presses.filter(
           (p) =>
             p.pressName.toLowerCase().includes(q) ||
-            p.live.pid2.toLowerCase().includes(q) ||
-            p.live.tyreName.toLowerCase().includes(q) ||
-            p.changing.pid2.toLowerCase().includes(q) ||
-            p.changing.tyreName.toLowerCase().includes(q)
+            p.slots.some(
+              (s) =>
+                s.live.pid2.toLowerCase().includes(q) ||
+                s.live.tyreName.toLowerCase().includes(q) ||
+                s.changing.pid2.toLowerCase().includes(q) ||
+                s.changing.tyreName.toLowerCase().includes(q)
+            )
         );
-        return {
-          ...l,
-          presses: matchedPresses,
-        };
+        return { ...l, presses: matchedPresses };
       })
-      .filter((l) => !q || l.presses.length > 0 || l.name.toLowerCase().includes(q));
+      .filter(
+        (l) => !q || l.presses.length > 0 || l.name.toLowerCase().includes(q)
+      );
   }, [lines, selectedLineId, searchQuery]);
 
   return (
@@ -521,7 +544,7 @@ export default function LivePlanTab({
         <div className="print-reset rounded-2xl border border-emerald-200/80 dark:border-emerald-900/50 bg-emerald-50/70 dark:bg-emerald-950/30 p-4 shadow-sm flex items-center justify-between">
           <div>
             <p className="text-xs font-medium text-emerald-700 dark:text-emerald-300">
-              Live Running Assigned
+              Live Running Moulds
             </p>
             <p className="mt-1 text-2xl font-bold text-emerald-800 dark:text-emerald-200 tabular-nums">
               {fmtNum(summary.runningAssigned)}
@@ -590,8 +613,8 @@ export default function LivePlanTab({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {canEdit && (
-              addingLine ? (
+            {canEdit &&
+              (addingLine ? (
                 <div className="inline-flex items-center gap-1.5">
                   <input
                     type="text"
@@ -604,7 +627,10 @@ export default function LivePlanTab({
                     type="button"
                     onClick={async () => {
                       if (!newLineName.trim()) return;
-                      await mutatePlan({ action: "add_line", name: newLineName.trim() });
+                      await mutatePlan({
+                        action: "add_line",
+                        name: newLineName.trim(),
+                      });
                       setNewLineName("");
                       setAddingLine(false);
                     }}
@@ -633,15 +659,16 @@ export default function LivePlanTab({
                   <Plus className="h-3.5 w-3.5" />
                   Add Press Line
                 </button>
-              )
-            )}
+              ))}
 
             <button
               type="button"
               onClick={loadPlan}
               className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer"
             >
-              <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`}
+              />
               Refresh
             </button>
 
@@ -692,7 +719,7 @@ export default function LivePlanTab({
         </div>
       )}
 
-      {/* Press Line Cards */}
+      {/* Press Line Tables */}
       {loading && lines.length === 0 ? (
         <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 py-12 text-center text-xs text-slate-500">
           Loading LIVE PLAN...
@@ -847,54 +874,112 @@ export default function LivePlanTab({
               )}
             </div>
 
-            {/* Press Table */}
+            {/* Wide Side-by-Side Table: LIVE RUNNING | MOULD CHANGING | C.TIME/WT/NO | PRESS PLAN */}
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs border-collapse">
-                <thead className="bg-slate-100 dark:bg-slate-800/90 text-slate-700 dark:text-slate-300 uppercase tracking-wider border-b border-slate-200 dark:border-slate-800">
-                  <tr>
-                    <th className="px-3 py-2.5 font-bold whitespace-nowrap">
+              <table className="w-max min-w-full text-left text-[11px] border-collapse">
+                <thead>
+                  {/* Group Banner Row */}
+                  <tr className="border-b border-slate-200 dark:border-slate-700 text-[10px] font-extrabold uppercase tracking-wider">
+                    <th className="sticky left-0 z-20 bg-slate-100 dark:bg-slate-800 px-3 py-1.5 text-slate-700 dark:text-slate-200 border-r border-slate-200 dark:border-slate-700">
                       Press
                     </th>
-                    <th className="px-2.5 py-2.5 font-bold whitespace-nowrap">
-                      Status
+                    <th
+                      colSpan={4}
+                      className="bg-emerald-100/90 dark:bg-emerald-950/80 px-3 py-1.5 text-center text-emerald-900 dark:text-emerald-200 border-r-2 border-emerald-300 dark:border-emerald-800"
+                    >
+                      LIVE RUNNING
                     </th>
-                    <th className="px-2.5 py-2.5 font-bold whitespace-nowrap">
+                    <th
+                      colSpan={4}
+                      className="bg-amber-100/90 dark:bg-amber-950/80 px-3 py-1.5 text-center text-amber-900 dark:text-amber-200 border-r-2 border-amber-300 dark:border-amber-800"
+                    >
+                      MOULD CHANGING
+                    </th>
+                    <th
+                      colSpan={canEdit ? 4 : 3}
+                      className="bg-slate-100 dark:bg-slate-800 px-3 py-1.5 text-center text-slate-700 dark:text-slate-200 border-r-2 border-slate-300 dark:border-slate-700"
+                    >
+                      Mould Specs &amp; Qty
+                    </th>
+                    <th
+                      colSpan={3}
+                      className="bg-indigo-100/90 dark:bg-indigo-950/80 px-3 py-1.5 text-center text-indigo-900 dark:text-indigo-200"
+                    >
+                      Press Plan Totals &amp; Schedule
+                    </th>
+                  </tr>
+
+                  {/* Column Header Row */}
+                  <tr className="bg-slate-50 dark:bg-slate-800/90 text-slate-700 dark:text-slate-300 uppercase text-[10px] tracking-wider border-b-2 border-slate-300 dark:border-slate-700">
+                    <th className="sticky left-0 z-20 min-w-[135px] bg-slate-50 dark:bg-slate-800 px-3 py-2 font-bold border-r border-slate-200 dark:border-slate-700">
+                      Press Name
+                    </th>
+
+                    {/* LIVE RUNNING columns */}
+                    <th className="px-2 py-2 font-bold whitespace-nowrap bg-emerald-50/70 dark:bg-emerald-950/40">
                       PID2
                     </th>
-                    <th className="px-2.5 py-2.5 font-bold whitespace-nowrap">
+                    <th className="px-2 py-2 font-bold whitespace-nowrap bg-emerald-50/70 dark:bg-emerald-950/40">
                       Tyre Name
                     </th>
-                    <th className="px-2.5 py-2.5 font-bold text-right whitespace-nowrap">
+                    <th className="px-2 py-2 font-bold text-right whitespace-nowrap bg-emerald-50/70 dark:bg-emerald-950/40">
                       Total Prod. Bal
                     </th>
-                    <th className="px-2.5 py-2.5 font-bold text-right whitespace-nowrap">
-                      This Month Prod. Bal
+                    <th className="px-2 py-2 font-bold text-right whitespace-nowrap bg-emerald-50/70 dark:bg-emerald-950/40 border-r-2 border-emerald-200 dark:border-emerald-800/80">
+                      This Month Bal
                     </th>
-                    <th className="px-2.5 py-2.5 font-bold text-right whitespace-nowrap bg-amber-100/70 dark:bg-amber-950/50 text-amber-900 dark:text-amber-200">
-                      C. Time (Hours)
+
+                    {/* MOULD CHANGING columns */}
+                    <th className="px-2 py-2 font-bold whitespace-nowrap bg-amber-50/70 dark:bg-amber-950/40">
+                      PID2
                     </th>
-                    <th className="px-2.5 py-2.5 font-bold text-right whitespace-nowrap">
-                      Green Tyre Wt (kg)
+                    <th className="px-2 py-2 font-bold whitespace-nowrap bg-amber-50/70 dark:bg-amber-950/40">
+                      Mould Change Tyre
                     </th>
-                    <th className="px-2.5 py-2.5 font-bold text-right whitespace-nowrap">
+                    <th className="px-2 py-2 font-bold text-right whitespace-nowrap bg-amber-50/70 dark:bg-amber-950/40">
+                      Total Prod. Bal
+                    </th>
+                    <th className="px-2 py-2 font-bold text-right whitespace-nowrap bg-amber-50/70 dark:bg-amber-950/40 border-r-2 border-amber-200 dark:border-amber-800/80">
+                      This Month Bal
+                    </th>
+
+                    {/* Specs & Qty (from LIVE RUNNING) */}
+                    <th className="px-2 py-2 font-bold text-right whitespace-nowrap">
+                      C. Time (Hrs)
+                    </th>
+                    <th className="px-2 py-2 font-bold text-right whitespace-nowrap">
+                      Green Wt (kg)
+                    </th>
+                    <th className="px-2 py-2 font-bold text-right whitespace-nowrap">
                       No of Tyre
                     </th>
-                    <th className="px-2.5 py-2.5 font-bold text-right whitespace-nowrap bg-indigo-100/70 dark:bg-indigo-950/50 text-indigo-900 dark:text-indigo-200">
+                    {canEdit && (
+                      <th className="no-print px-1.5 py-2 font-bold text-center whitespace-nowrap border-r-2 border-slate-200 dark:border-slate-700">
+                        Row
+                      </th>
+                    )}
+                    {!canEdit && (
+                      <th className="hidden" />
+                    )}
+
+                    {/* Press Totals */}
+                    <th className="px-2 py-2 font-bold text-right whitespace-nowrap bg-indigo-50/70 dark:bg-indigo-950/40 text-indigo-900 dark:text-indigo-200">
                       Total Plan Tyres
                     </th>
-                    <th className="px-2.5 py-2.5 font-bold text-right whitespace-nowrap bg-cyan-100/70 dark:bg-cyan-950/50 text-cyan-900 dark:text-cyan-200">
-                      Total Plan Weight
+                    <th className="px-2 py-2 font-bold text-right whitespace-nowrap bg-cyan-50/70 dark:bg-cyan-950/40 text-cyan-900 dark:text-cyan-200">
+                      Total Plan Wt
                     </th>
-                    <th className="px-3 py-2.5 font-bold whitespace-nowrap">
+                    <th className="px-2.5 py-2 font-bold whitespace-nowrap">
                       Start Time / Finish
                     </th>
                   </tr>
                 </thead>
+
                 <tbody>
                   {line.presses.length === 0 ? (
                     <tr>
                       <td
-                        colSpan={12}
+                        colSpan={canEdit ? 16 : 15}
                         className="px-4 py-8 text-center text-slate-500 dark:text-slate-400"
                       >
                         No presses in this line yet. Click &ldquo;Add Press&rdquo; above.
@@ -904,282 +989,343 @@ export default function LivePlanTab({
                     line.presses.map((press) => {
                       const editKey = `${line.lineId}::${press.pressId}`;
                       const isRenamingPress = editingPressKey === editKey;
+                      const spanCount = Math.max(press.slots.length, 1);
 
                       return (
                         <React.Fragment key={press.pressId}>
-                          {/* SUB-ROW 1: LIVE RUNNING */}
-                          <tr className="border-t-2 border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50/70 dark:hover:bg-slate-800/30">
-                            {/* Merged Press Name cell */}
-                            <td
-                              rowSpan={2}
-                              className="px-3 py-2 align-middle font-extrabold text-slate-900 dark:text-white whitespace-nowrap bg-slate-50/60 dark:bg-slate-900/70 border-r border-slate-200 dark:border-slate-800"
-                            >
-                              {isRenamingPress ? (
-                                <div className="flex items-center gap-1">
-                                  <input
-                                    type="text"
-                                    value={editPressNameVal}
-                                    onChange={(e) =>
-                                      setEditPressNameVal(e.target.value)
-                                    }
-                                    className="w-24 rounded border border-indigo-400 bg-white dark:bg-slate-950 px-1.5 py-0.5 text-xs font-bold text-slate-900 dark:text-white"
-                                  />
-                                  <button
-                                    type="button"
-                                    onClick={async () => {
-                                      if (!editPressNameVal.trim()) return;
-                                      await mutatePlan({
-                                        action: "update_press",
-                                        lineId: line.lineId,
-                                        pressId: press.pressId,
-                                        pressName: editPressNameVal.trim(),
-                                      });
-                                      setEditingPressKey(null);
-                                    }}
-                                    className="rounded bg-emerald-600 p-1 text-white cursor-pointer"
+                          {press.slots.map((slot, sIdx) => {
+                            const isFirst = sIdx === 0;
+                            return (
+                              <tr
+                                key={slot.slotId}
+                                className={`${
+                                  isFirst
+                                    ? "border-t-2 border-slate-300 dark:border-slate-700"
+                                    : "border-t border-slate-100 dark:border-slate-800/70"
+                                } hover:bg-slate-50/70 dark:hover:bg-slate-800/30`}
+                              >
+                                {/* Merged Sticky Press Cell */}
+                                {isFirst && (
+                                  <td
+                                    rowSpan={spanCount}
+                                    className="sticky left-0 z-10 min-w-[135px] bg-white dark:bg-slate-900 px-2.5 py-2 align-top font-extrabold text-slate-900 dark:text-white border-r border-slate-200 dark:border-slate-800"
                                   >
-                                    <Save className="h-3 w-3" />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => setEditingPressKey(null)}
-                                    className="rounded border border-slate-300 dark:border-slate-700 p-1 text-slate-500 cursor-pointer"
-                                  >
-                                    <X className="h-3 w-3" />
-                                  </button>
-                                </div>
-                              ) : (
-                                <div className="flex items-center justify-between gap-2">
-                                  <span>{press.pressName}</span>
-                                  {canEdit && (
-                                    <div className="no-print inline-flex items-center gap-0.5">
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          setEditingPressKey(editKey);
-                                          setEditPressNameVal(press.pressName);
-                                        }}
-                                        title="Rename Press"
-                                        className="rounded p-1 text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-800 hover:text-indigo-500 cursor-pointer"
-                                      >
-                                        <Edit3 className="h-3 w-3" />
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          if (
-                                            window.confirm(
-                                              `Delete press "${press.pressName}"?`
-                                            )
-                                          ) {
-                                            mutatePlan({
-                                              action: "delete_press",
+                                    {isRenamingPress ? (
+                                      <div className="flex items-center gap-1">
+                                        <input
+                                          type="text"
+                                          value={editPressNameVal}
+                                          onChange={(e) =>
+                                            setEditPressNameVal(e.target.value)
+                                          }
+                                          className="w-20 rounded border border-indigo-400 bg-white dark:bg-slate-950 px-1.5 py-0.5 text-xs font-bold text-slate-900 dark:text-white"
+                                        />
+                                        <button
+                                          type="button"
+                                          onClick={async () => {
+                                            if (!editPressNameVal.trim()) return;
+                                            await mutatePlan({
+                                              action: "update_press",
                                               lineId: line.lineId,
                                               pressId: press.pressId,
+                                              pressName:
+                                                editPressNameVal.trim(),
                                             });
+                                            setEditingPressKey(null);
+                                          }}
+                                          className="rounded bg-emerald-600 p-1 text-white cursor-pointer"
+                                        >
+                                          <Save className="h-3 w-3" />
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            setEditingPressKey(null)
                                           }
-                                        }}
-                                        title="Delete Press"
+                                          className="rounded border border-slate-300 dark:border-slate-700 p-1 text-slate-500 cursor-pointer"
+                                        >
+                                          <X className="h-3 w-3" />
+                                        </button>
+                                      </div>
+                                    ) : (
+                                      <div className="space-y-1.5">
+                                        <div className="flex items-center justify-between gap-1">
+                                          <span className="text-xs whitespace-nowrap">
+                                            {press.pressName}
+                                          </span>
+                                          {canEdit && (
+                                            <div className="no-print inline-flex items-center">
+                                              <button
+                                                type="button"
+                                                onClick={() => {
+                                                  setEditingPressKey(editKey);
+                                                  setEditPressNameVal(
+                                                    press.pressName
+                                                  );
+                                                }}
+                                                title="Rename Press"
+                                                className="rounded p-0.5 text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-800 hover:text-indigo-500 cursor-pointer"
+                                              >
+                                                <Edit3 className="h-3 w-3" />
+                                              </button>
+                                              <button
+                                                type="button"
+                                                onClick={() => {
+                                                  if (
+                                                    window.confirm(
+                                                      `Delete press "${press.pressName}"?`
+                                                    )
+                                                  ) {
+                                                    mutatePlan({
+                                                      action: "delete_press",
+                                                      lineId: line.lineId,
+                                                      pressId: press.pressId,
+                                                    });
+                                                  }
+                                                }}
+                                                title="Delete Press"
+                                                className="rounded p-0.5 text-slate-400 hover:bg-rose-100 dark:hover:bg-rose-950/60 hover:text-rose-500 cursor-pointer"
+                                              >
+                                                <Trash2 className="h-3 w-3" />
+                                              </button>
+                                            </div>
+                                          )}
+                                        </div>
+
+                                        <div className="flex items-center justify-between gap-1">
+                                          <span className="text-[10px] font-medium text-slate-400">
+                                            {press.slots.length}{" "}
+                                            {press.slots.length === 1
+                                              ? "mould"
+                                              : "moulds"}
+                                          </span>
+                                          {canEdit && (
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                mutatePlan({
+                                                  action: "add_slot",
+                                                  lineId: line.lineId,
+                                                  pressId: press.pressId,
+                                                })
+                                              }
+                                              title="Add another LIVE RUNNING / MOULD CHANGING row to this press"
+                                              className="no-print inline-flex items-center gap-0.5 rounded bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 cursor-pointer"
+                                            >
+                                              <Plus className="h-2.5 w-2.5" />
+                                              Mould
+                                            </button>
+                                          )}
+                                        </div>
+                                      </div>
+                                    )}
+                                  </td>
+                                )}
+
+                                {/* LIVE RUNNING PID2 + Tyre Name */}
+                                <SlotLookupCells
+                                  slot={slot.live}
+                                  canEdit={canEdit}
+                                  catalogByPid={catalogByPid}
+                                  catalogByName={catalogByName}
+                                  onSavePid={(pid2) =>
+                                    mutatePlan({
+                                      action: "update_slot",
+                                      lineId: line.lineId,
+                                      pressId: press.pressId,
+                                      slotId: slot.slotId,
+                                      livePid2: pid2,
+                                    })
+                                  }
+                                />
+
+                                {/* LIVE RUNNING Total Prod. Bal & This Month Prod. Bal */}
+                                <td className="px-2 py-1.5 text-right whitespace-nowrap">
+                                  {renderProdBalance(
+                                    slot.live.totalProdBalance
+                                  )}
+                                </td>
+                                <td className="px-2 py-1.5 text-right whitespace-nowrap border-r-2 border-emerald-200/70 dark:border-emerald-900/60">
+                                  {renderProdBalance(
+                                    slot.live.thisMonthProdBalance
+                                  )}
+                                </td>
+
+                                {/* MOULD CHANGING (right in front of LIVE RUNNING on the same row) */}
+                                <SlotLookupCells
+                                  slot={slot.changing}
+                                  canEdit={canEdit}
+                                  catalogByPid={catalogByPid}
+                                  catalogByName={catalogByName}
+                                  onSavePid={(pid2) =>
+                                    mutatePlan({
+                                      action: "update_slot",
+                                      lineId: line.lineId,
+                                      pressId: press.pressId,
+                                      slotId: slot.slotId,
+                                      changingPid2: pid2,
+                                    })
+                                  }
+                                  extraPidAction={
+                                    slot.changing.pid2 ? (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          mutatePlan({
+                                            action: "swap_slot_to_live",
+                                            lineId: line.lineId,
+                                            pressId: press.pressId,
+                                            slotId: slot.slotId,
+                                          })
+                                        }
+                                        title="Move MOULD CHANGING to LIVE RUNNING"
+                                        className="no-print rounded p-0.5 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-100 dark:hover:bg-emerald-950/60 cursor-pointer"
+                                      >
+                                        <ArrowLeft className="h-3.5 w-3.5" />
+                                      </button>
+                                    ) : undefined
+                                  }
+                                />
+
+                                {/* MOULD CHANGING Total Prod. Bal & This Month Prod. Bal */}
+                                <td className="px-2 py-1.5 text-right whitespace-nowrap">
+                                  {renderProdBalance(
+                                    slot.changing.totalProdBalance
+                                  )}
+                                </td>
+                                <td className="px-2 py-1.5 text-right whitespace-nowrap border-r-2 border-amber-200/70 dark:border-amber-900/60">
+                                  {renderProdBalance(
+                                    slot.changing.thisMonthProdBalance
+                                  )}
+                                </td>
+
+                                {/* C. TIME (HOURS) from LIVE RUNNING */}
+                                <td className="px-2 py-1.5 text-right tabular-nums bg-amber-50/40 dark:bg-amber-950/15 whitespace-nowrap">
+                                  {slot.curingTimeHours > 0 ? (
+                                    <span
+                                      title={fmtHoursAsClock(
+                                        slot.curingTimeHours
+                                      )}
+                                      className="font-bold text-amber-800 dark:text-amber-200"
+                                    >
+                                      {fmtNum(slot.curingTimeHours)}
+                                    </span>
+                                  ) : (
+                                    <span className="text-slate-400">-</span>
+                                  )}
+                                </td>
+
+                                {/* Green Tyre Wt (kg) from LIVE RUNNING */}
+                                <td className="px-2 py-1.5 text-right tabular-nums font-semibold text-slate-800 dark:text-slate-200 whitespace-nowrap">
+                                  {slot.greenTyreWeight > 0 ? (
+                                    fmtNum(slot.greenTyreWeight, 3)
+                                  ) : (
+                                    <span className="text-slate-400">-</span>
+                                  )}
+                                </td>
+
+                                {/* No of Tyre (default 5, editable per slot) */}
+                                <td className="px-2 py-1.5 text-right tabular-nums">
+                                  <SlotQtyInput
+                                    noOfTyres={slot.noOfTyres}
+                                    canEdit={canEdit}
+                                    onSaveQty={(qty) =>
+                                      mutatePlan({
+                                        action: "update_slot",
+                                        lineId: line.lineId,
+                                        pressId: press.pressId,
+                                        slotId: slot.slotId,
+                                        noOfTyres: qty,
+                                      })
+                                    }
+                                  />
+                                </td>
+
+                                {/* Remove slot row button */}
+                                {canEdit && (
+                                  <td className="no-print px-1.5 py-1.5 text-center border-r-2 border-slate-200 dark:border-slate-700">
+                                    {press.slots.length > 1 ? (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          mutatePlan({
+                                            action: "remove_slot",
+                                            lineId: line.lineId,
+                                            pressId: press.pressId,
+                                            slotId: slot.slotId,
+                                          })
+                                        }
+                                        title="Remove this mould row"
                                         className="rounded p-1 text-slate-400 hover:bg-rose-100 dark:hover:bg-rose-950/60 hover:text-rose-500 cursor-pointer"
                                       >
-                                        <Trash2 className="h-3 w-3" />
+                                        <X className="h-3.5 w-3.5" />
                                       </button>
-                                    </div>
-                                  )}
-                                </div>
-                              )}
-                            </td>
-
-                            {/* Status Badge: LIVE RUNNING */}
-                            <td className="px-2.5 py-2 whitespace-nowrap">
-                              <span className="inline-flex items-center rounded-md bg-emerald-600/15 dark:bg-emerald-500/20 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
-                                LIVE RUNNING
-                              </span>
-                            </td>
-
-                            {/* PID2 + Tyre Name Lookup */}
-                            <SlotLookupCells
-                              lineId={line.lineId}
-                              pressId={press.pressId}
-                              slot={press.live}
-                              canEdit={canEdit}
-                              catalogByPid={catalogByPid}
-                              catalogByName={catalogByName}
-                              onSavePid={(pid2) =>
-                                mutatePlan({
-                                  action: "update_press",
-                                  lineId: line.lineId,
-                                  pressId: press.pressId,
-                                  livePid2: pid2,
-                                })
-                              }
-                            />
-
-                            {/* LIVE RUNNING Total Prod. Bal & This Month Prod. Bal */}
-                            <td className="px-2.5 py-2 text-right whitespace-nowrap">
-                              {renderProdBalance(press.live.totalProdBalance)}
-                            </td>
-                            <td className="px-2.5 py-2 text-right whitespace-nowrap">
-                              {renderProdBalance(
-                                press.live.thisMonthProdBalance
-                              )}
-                            </td>
-
-                            {/* Merged C. TIME (HOURS) from LIVE RUNNING */}
-                            <td
-                              rowSpan={2}
-                              className="px-2.5 py-2 align-middle text-right tabular-nums bg-amber-50/50 dark:bg-amber-950/20 border-l border-slate-200 dark:border-slate-800 whitespace-nowrap"
-                            >
-                              {press.curingTimeHours > 0 ? (
-                                <div>
-                                  <div className="font-extrabold text-amber-800 dark:text-amber-200">
-                                    {fmtNum(press.curingTimeHours)} hrs
-                                  </div>
-                                  <div className="text-[10px] text-amber-600 dark:text-amber-400">
-                                    ({fmtHoursAsClock(press.curingTimeHours)})
-                                  </div>
-                                </div>
-                              ) : (
-                                <span className="text-slate-400">-</span>
-                              )}
-                            </td>
-
-                            {/* Merged Green Tyre Weight (kg) from LIVE RUNNING */}
-                            <td
-                              rowSpan={2}
-                              className="px-2.5 py-2 align-middle text-right tabular-nums font-bold text-slate-800 dark:text-slate-200 whitespace-nowrap"
-                            >
-                              {press.greenTyreWeight > 0 ? (
-                                `${fmtNum(press.greenTyreWeight, 3)} kg`
-                              ) : (
-                                <span className="text-slate-400">-</span>
-                              )}
-                            </td>
-
-                            {/* Merged No of Tyre (default 5, editable) */}
-                            <PressPlanNumericCell
-                              press={press}
-                              canEdit={canEdit}
-                              onUpdateNoOfTyres={(qty) =>
-                                mutatePlan({
-                                  action: "update_press",
-                                  lineId: line.lineId,
-                                  pressId: press.pressId,
-                                  noOfTyres: qty,
-                                })
-                              }
-                            />
-
-                            {/* Merged Total Plan Tyres */}
-                            <td
-                              rowSpan={2}
-                              className="px-2.5 py-2 align-middle text-right tabular-nums bg-indigo-50/60 dark:bg-indigo-950/25"
-                            >
-                              <span className="inline-block rounded-md bg-indigo-600/15 dark:bg-indigo-500/20 px-2.5 py-0.5 font-extrabold text-indigo-700 dark:text-indigo-300">
-                                {fmtNum(press.totalPlanTyres)}
-                              </span>
-                            </td>
-
-                            {/* Merged Total Plan Weight */}
-                            <td
-                              rowSpan={2}
-                              className="px-2.5 py-2 align-middle text-right tabular-nums bg-cyan-50/60 dark:bg-cyan-950/25 whitespace-nowrap"
-                            >
-                              <span className="inline-block rounded-md bg-cyan-600/15 dark:bg-cyan-500/20 px-2.5 py-0.5 font-extrabold text-cyan-800 dark:text-cyan-300">
-                                {fmtNum(press.totalPlanWeight)} kg
-                              </span>
-                            </td>
-
-                            {/* Merged Start Time / Est. Finish */}
-                            <td
-                              rowSpan={2}
-                              className="px-3 py-2 align-middle whitespace-nowrap border-l border-slate-200 dark:border-slate-800"
-                            >
-                              <div className="flex flex-col gap-1">
-                                {canEdit ? (
-                                  <input
-                                    type="time"
-                                    value={press.startTime}
-                                    onChange={(e) =>
-                                      mutatePlan({
-                                        action: "update_press",
-                                        lineId: line.lineId,
-                                        pressId: press.pressId,
-                                        startTime: e.target.value,
-                                      })
-                                    }
-                                    className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 py-1 text-xs font-semibold text-slate-900 dark:text-white focus:border-indigo-500 focus:outline-none"
-                                  />
-                                ) : (
-                                  <span className="font-mono font-semibold text-slate-800 dark:text-slate-200">
-                                    {press.startTime || "-"}
-                                  </span>
+                                    ) : (
+                                      <span className="text-[10px] text-slate-300 dark:text-slate-700">
+                                        1
+                                      </span>
+                                    )}
+                                  </td>
                                 )}
-                                {press.estEndTime && (
-                                  <span className="text-[10px] font-bold text-indigo-700 dark:text-indigo-300">
-                                    End: {press.estEndTime} (
-                                    {fmtNum(press.totalPlanHours)}h)
-                                  </span>
+
+                                {/* Press Totals & Start Time (Merged across slots of this Press) */}
+                                {isFirst && (
+                                  <>
+                                    <td
+                                      rowSpan={spanCount}
+                                      className="px-2.5 py-2 align-middle text-right tabular-nums bg-indigo-50/50 dark:bg-indigo-950/20"
+                                    >
+                                      <span className="inline-block rounded-md bg-indigo-600/15 dark:bg-indigo-500/20 px-2 py-0.5 font-extrabold text-indigo-700 dark:text-indigo-300">
+                                        {fmtNum(press.totalPlanTyres)}
+                                      </span>
+                                    </td>
+
+                                    <td
+                                      rowSpan={spanCount}
+                                      className="px-2.5 py-2 align-middle text-right tabular-nums bg-cyan-50/50 dark:bg-cyan-950/20 whitespace-nowrap"
+                                    >
+                                      <span className="inline-block rounded-md bg-cyan-600/15 dark:bg-cyan-500/20 px-2 py-0.5 font-extrabold text-cyan-800 dark:text-cyan-300">
+                                        {fmtNum(press.totalPlanWeight)} kg
+                                      </span>
+                                    </td>
+
+                                    <td
+                                      rowSpan={spanCount}
+                                      className="px-2.5 py-2 align-middle whitespace-nowrap border-l border-slate-200 dark:border-slate-800"
+                                    >
+                                      <div className="flex flex-col gap-1">
+                                        {canEdit ? (
+                                          <input
+                                            type="time"
+                                            value={press.startTime}
+                                            onChange={(e) =>
+                                              mutatePlan({
+                                                action: "update_press",
+                                                lineId: line.lineId,
+                                                pressId: press.pressId,
+                                                startTime: e.target.value,
+                                              })
+                                            }
+                                            className="rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-1.5 py-1 text-[11px] font-semibold text-slate-900 dark:text-white focus:border-indigo-500 focus:outline-none"
+                                          />
+                                        ) : (
+                                          <span className="font-mono font-semibold text-slate-800 dark:text-slate-200">
+                                            {press.startTime || "-"}
+                                          </span>
+                                        )}
+                                        {press.estEndTime && (
+                                          <span className="text-[10px] font-bold text-indigo-700 dark:text-indigo-300">
+                                            End: {press.estEndTime} (
+                                            {fmtNum(press.maxPlanHours)}h)
+                                          </span>
+                                        )}
+                                      </div>
+                                    </td>
+                                  </>
                                 )}
-                              </div>
-                            </td>
-                          </tr>
-
-                          {/* SUB-ROW 2: MOULD CHANGING */}
-                          <tr className="border-t border-slate-100 dark:border-slate-800/70 bg-amber-50/20 dark:bg-amber-950/10 hover:bg-amber-50/40 dark:hover:bg-amber-950/20">
-                            <td className="px-2.5 py-2 whitespace-nowrap">
-                              <div className="flex items-center gap-1.5">
-                                <span className="inline-flex items-center rounded-md bg-amber-500/20 dark:bg-amber-500/25 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-amber-800 dark:text-amber-300">
-                                  MOULD CHANGING
-                                </span>
-                                {canEdit && press.changing.pid2 && (
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      mutatePlan({
-                                        action: "swap_to_live",
-                                        lineId: line.lineId,
-                                        pressId: press.pressId,
-                                      })
-                                    }
-                                    title="Promote MOULD CHANGING to LIVE RUNNING"
-                                    className="no-print rounded p-0.5 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-100 dark:hover:bg-emerald-950/60 cursor-pointer"
-                                  >
-                                    <ArrowUpCircle className="h-3.5 w-3.5" />
-                                  </button>
-                                )}
-                              </div>
-                            </td>
-
-                            <SlotLookupCells
-                              lineId={line.lineId}
-                              pressId={press.pressId}
-                              slot={press.changing}
-                              canEdit={canEdit}
-                              catalogByPid={catalogByPid}
-                              catalogByName={catalogByName}
-                              onSavePid={(pid2) =>
-                                mutatePlan({
-                                  action: "update_press",
-                                  lineId: line.lineId,
-                                  pressId: press.pressId,
-                                  changingPid2: pid2,
-                                })
-                              }
-                            />
-
-                            {/* MOULD CHANGING Total Prod. Bal & This Month Prod. Bal */}
-                            <td className="px-2.5 py-2 text-right whitespace-nowrap">
-                              {renderProdBalance(
-                                press.changing.totalProdBalance
-                              )}
-                            </td>
-                            <td className="px-2.5 py-2 text-right whitespace-nowrap">
-                              {renderProdBalance(
-                                press.changing.thisMonthProdBalance
-                              )}
-                            </td>
-                          </tr>
+                              </tr>
+                            );
+                          })}
                         </React.Fragment>
                       );
                     })
