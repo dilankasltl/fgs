@@ -27,8 +27,10 @@ import {
   Lock,
   CalendarClock,
   Activity,
+  MapPin,
 } from "lucide-react";
 import FgsTab from "@/components/FgsTab";
+import LocationTab from "@/components/LocationTab";
 import TimeLineTab from "@/components/TimeLineTab";
 import OutTab from "@/components/OutTab";
 import MouldCapacityTab from "@/components/MouldCapacityTab";
@@ -120,6 +122,7 @@ export default function Dashboard() {
     | "live_plan"
     | "orders"
     | "fgs"
+    | "location"
     | "timeline"
     | "out"
     | "users"
@@ -827,6 +830,19 @@ export default function Dashboard() {
                   {fmtNum(totalAllocatedFgs)}
                 </span>
               )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab("location")}
+              className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition-all cursor-pointer ${
+                activeTab === "location"
+                  ? "bg-gradient-to-r from-teal-600 to-emerald-600 text-white shadow-sm"
+                  : "text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white"
+              }`}
+            >
+              <MapPin className="h-4 w-4" />
+              LOCATION
             </button>
 
             <button
@@ -1559,7 +1575,12 @@ export default function Dashboard() {
           />
         )}
 
-        {/* TAB 4: TIME LINE */}
+        {/* TAB 4: FGS LOCATION */}
+        {activeTab === "location" && permissions.canViewFgs && (
+          <LocationTab readOnly={!permissions.canEditFgs} />
+        )}
+
+        {/* TAB 5: TIME LINE */}
         {activeTab === "timeline" && permissions.canViewFgs && <TimeLineTab />}
 
         {/* TAB 5: OUT SCANNING */}
