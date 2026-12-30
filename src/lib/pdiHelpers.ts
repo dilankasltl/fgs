@@ -222,7 +222,7 @@ export function buildOrderPdiWorkbook(
 
     const cells: SheetCell[] = [
       // Row 1 & 2 top control block (matching example sheet structure)
-      { row: 1, col: 2, value: "තව අවශ්‍යය ගණන (Balance)", style: 9 },
+      { row: 1, col: 2, value: "Remaining Qty (Balance)", style: 9 },
       { row: 1, col: 3, value: { f: "D1-C11", v: balance }, style: balance === 0 ? 7 : 8 },
       {
         row: 1,
@@ -310,7 +310,7 @@ export function buildOrderPdiWorkbook(
         {
           row: r,
           col: 5,
-          value: pidMatches ? "OK" : "වැරදි ටයර්",
+          value: pidMatches ? "OK" : "WRONG TYRE",
           style: pidMatches ? 7 : 8,
         },
         { row: r, col: 6, value: scan.grade || "-", style: 5 },
