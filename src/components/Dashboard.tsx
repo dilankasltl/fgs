@@ -927,7 +927,7 @@ export default function Dashboard() {
 
       <main className="mx-auto max-w-[1600px] px-4 py-5 sm:px-6 space-y-5">
         {/* Top KPI Cards */}
-        {meta && permissions.canViewFgs && (
+        {meta && permissions.canViewFgs && activeTab !== "gt_merge" && (
           <div className="no-print grid grid-cols-2 gap-3 lg:grid-cols-4">
             <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-sm flex items-center justify-between">
               <div>
