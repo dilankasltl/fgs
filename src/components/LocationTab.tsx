@@ -112,6 +112,24 @@ export default function LocationTab({
   const [allSummaryItems, setAllSummaryItems] = useState<LocationStoredRow[]>([]);
   const [loadingAllSummary, setLoadingAllSummary] = useState(false);
 
+  // Bulk selection & Move dialog state
+  const [selectedBarcodes, setSelectedBarcodes] = useState<Set<string>>(
+    () => new Set()
+  );
+  const [selectedSubLocations, setSelectedSubLocations] = useState<Set<string>>(
+    () => new Set()
+  );
+  const [moveDialog, setMoveDialog] = useState<{
+    mode: "location" | "locations" | "barcodes";
+    label: string;
+    count: number;
+    fromLocation?: string;
+    fromLocations?: string[];
+    barcodes?: string[];
+  } | null>(null);
+  const [moveTargetLocation, setMoveTargetLocation] = useState<string>("A-1-2");
+  const [moving, setMoving] = useState(false);
+
   // Modals
   const [expandedSection, setExpandedSection] = useState<
     "A" | "B" | "C" | "WIP" | null
@@ -153,6 +171,7 @@ export default function LocationTab({
         setOccupiedCount(data.occupiedCount || 0);
         setItems(data.items || []);
         setLiveOrders(data.liveOrders || []);
+        setSelectedBarcodes(new Set());
       } catch (err) {
         setErrorMsg(
           err instanceof Error ? err.message : "Failed to load location data."
@@ -620,6 +639,175 @@ export default function LocationTab({
     }
   }
 
+  async function handleDeleteSingleSubLocation(loc: string, count: number) {
+    if (readOnly || count <= 0) return;
+    if (!confirm(`Delete ALL ${count} items stored in sub-location ${loc}?`)) {
+      return;
+    }
+    try {
+      const res = await fetch(
+        `/api/locations?location=${encodeURIComponent(loc)}`,
+        { method: "DELETE" }
+      );
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || `Failed to delete ${loc}`);
+      setSelectedSubLocations((prev) => {
+        const next = new Set(prev);
+        next.delete(loc);
+        return next;
+      });
+      await loadLocationData(selectedLocation, searchQuery);
+      onLocationChanged?.();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Delete failed");
+    }
+  }
+
+  async function handleBulkDeleteSelectedBarcodes() {
+    if (readOnly || selectedBarcodes.size === 0) return;
+    const barcodes = Array.from(selectedBarcodes);
+    if (
+      !confirm(
+        `Delete ${barcodes.length} selected barcode(s) from location storage?`
+      )
+    ) {
+      return;
+    }
+    try {
+      const res = await fetch("/api/locations", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ barcodes }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || "Failed to delete selected barcodes");
+      }
+      setSelectedBarcodes(new Set());
+      await loadLocationData(selectedLocation, searchQuery);
+      onLocationChanged?.();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Bulk delete failed");
+    }
+  }
+
+  async function handleBulkDeleteSubLocations() {
+    if (readOnly || selectedSubLocations.size === 0) return;
+    const locs = Array.from(selectedSubLocations);
+    const totalInSelected = locs.reduce(
+      (sum, l) => sum + (locationCounts[l] || 0),
+      0
+    );
+    if (
+      !confirm(
+        `Delete ALL ${totalInSelected} stored tyres across ${locs.length} selected sub-location(s) (${locs.join(", ")})?`
+      )
+    ) {
+      return;
+    }
+    try {
+      const res = await fetch("/api/locations", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ locations: locs }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || "Failed to delete selected sub-locations");
+      }
+      setSelectedSubLocations(new Set());
+      await loadLocationData(selectedLocation, searchQuery);
+      onLocationChanged?.();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Bulk delete failed");
+    }
+  }
+
+  function openMoveDialogForLocation(fromLoc: string, count: number) {
+    const fallbackTarget =
+      ALL_LOCATIONS.find((l) => l !== fromLoc) || ALL_LOCATIONS[0];
+    setMoveTargetLocation(fallbackTarget);
+    setMoveDialog({
+      mode: "location",
+      label: `All items in ${fromLoc}`,
+      count,
+      fromLocation: fromLoc,
+    });
+  }
+
+  function openMoveDialogForSelectedBarcodes() {
+    const barcodes = Array.from(selectedBarcodes);
+    if (barcodes.length === 0) return;
+    const fallbackTarget =
+      ALL_LOCATIONS.find((l) => l !== selectedLocation) || ALL_LOCATIONS[0];
+    setMoveTargetLocation(fallbackTarget);
+    setMoveDialog({
+      mode: "barcodes",
+      label: `${barcodes.length} selected barcode(s)`,
+      count: barcodes.length,
+      barcodes,
+    });
+  }
+
+  function openMoveDialogForSelectedSubLocations() {
+    const locs = Array.from(selectedSubLocations);
+    if (locs.length === 0) return;
+    const totalInSelected = locs.reduce(
+      (sum, l) => sum + (locationCounts[l] || 0),
+      0
+    );
+    const fallbackTarget =
+      ALL_LOCATIONS.find((l) => !selectedSubLocations.has(l)) || ALL_LOCATIONS[0];
+    setMoveTargetLocation(fallbackTarget);
+    setMoveDialog({
+      mode: "locations",
+      label: `${locs.length} sub-location(s): ${locs.join(", ")}`,
+      count: totalInSelected,
+      fromLocations: locs,
+    });
+  }
+
+  async function confirmMoveItems() {
+    if (!moveDialog || !moveTargetLocation) return;
+    setMoving(true);
+    setErrorMsg(null);
+    try {
+      const payload: Record<string, unknown> = {
+        targetLocation: moveTargetLocation,
+      };
+      if (moveDialog.mode === "location" && moveDialog.fromLocation) {
+        payload.fromLocation = moveDialog.fromLocation;
+      } else if (moveDialog.mode === "locations" && moveDialog.fromLocations) {
+        payload.fromLocations = moveDialog.fromLocations;
+      } else if (moveDialog.mode === "barcodes" && moveDialog.barcodes) {
+        payload.barcodes = moveDialog.barcodes;
+      }
+
+      const res = await fetch("/api/locations", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || "Failed to move items.");
+      }
+
+      setMoveDialog(null);
+      setSelectedBarcodes(new Set());
+      setSelectedSubLocations(new Set());
+      setExpandedSection(null);
+      setSearchQuery("");
+      setSelectedLocation(moveTargetLocation);
+      await loadLocationData(moveTargetLocation, "");
+      onLocationChanged?.();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Move failed");
+    } finally {
+      setMoving(false);
+    }
+  }
+
   async function openPrintReport() {
     setPrintFilterLocation(
       (locationCounts[selectedLocation] || 0) > 0 ? selectedLocation : "All"
@@ -912,15 +1100,31 @@ export default function LocationTab({
 
           <div className="flex flex-wrap items-center gap-2">
             {!readOnly && (
-              <button
-                type="button"
-                onClick={handleClearCurrentLocation}
-                disabled={currentLocItemCount === 0}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 dark:border-rose-800/70 bg-rose-50 dark:bg-rose-950/40 px-3 py-2 text-xs font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-900/50 disabled:opacity-40 cursor-pointer"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                Delete Location
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() =>
+                    openMoveDialogForLocation(
+                      selectedLocation,
+                      currentLocItemCount
+                    )
+                  }
+                  disabled={currentLocItemCount === 0}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-sky-200 dark:border-sky-800/70 bg-sky-50 dark:bg-sky-950/40 px-3 py-2 text-xs font-semibold text-sky-700 dark:text-sky-300 hover:bg-sky-100 dark:hover:bg-sky-900/50 disabled:opacity-40 cursor-pointer"
+                >
+                  <ArrowRightLeft className="h-3.5 w-3.5" />
+                  Move Location
+                </button>
+                <button
+                  type="button"
+                  onClick={handleClearCurrentLocation}
+                  disabled={currentLocItemCount === 0}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 dark:border-rose-800/70 bg-rose-50 dark:bg-rose-950/40 px-3 py-2 text-xs font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-900/50 disabled:opacity-40 cursor-pointer"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Delete Location
+                </button>
+              </>
             )}
 
             <button
@@ -995,7 +1199,10 @@ export default function LocationTab({
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
-                      onClick={() => setExpandedSection(sec)}
+                      onClick={() => {
+                        setSelectedSubLocations(new Set());
+                        setExpandedSection(sec);
+                      }}
                       className="inline-flex items-center gap-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 px-2 py-1 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer"
                     >
                       <Maximize2 className="h-3 w-3" />
@@ -1672,17 +1879,47 @@ export default function LocationTab({
         </div>
       </section>
 
-      {/* Stored Items Table + Search */}
+      {/* Stored Items Table + Search + Bulk Move/Delete */}
       <section
         className={`rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm overflow-hidden ${hideOnPrint}`}
       >
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 p-4">
-          <div>
+          <div className="flex flex-wrap items-center gap-2">
             <h3 className="text-sm font-bold text-slate-900 dark:text-white">
               {searchQuery.trim()
                 ? `Search Results Across All Locations (${items.length})`
                 : `Stored Barcodes in ${selectedLocation} (${items.length})`}
             </h3>
+            {!readOnly && selectedBarcodes.size > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 px-2.5 py-1">
+                <span className="text-xs font-extrabold text-indigo-700 dark:text-indigo-300">
+                  {selectedBarcodes.size} selected
+                </span>
+                <button
+                  type="button"
+                  onClick={openMoveDialogForSelectedBarcodes}
+                  className="inline-flex items-center gap-1 rounded-lg bg-sky-600 hover:bg-sky-500 px-2.5 py-1 text-[11px] font-bold text-white cursor-pointer"
+                >
+                  <ArrowRightLeft className="h-3 w-3" />
+                  Move Selected
+                </button>
+                <button
+                  type="button"
+                  onClick={handleBulkDeleteSelectedBarcodes}
+                  className="inline-flex items-center gap-1 rounded-lg bg-rose-600 hover:bg-rose-500 px-2.5 py-1 text-[11px] font-bold text-white cursor-pointer"
+                >
+                  <Trash2 className="h-3 w-3" />
+                  Delete Selected
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedBarcodes(new Set())}
+                  className="rounded-lg px-2 py-1 text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800 cursor-pointer"
+                >
+                  Clear
+                </button>
+              </div>
+            )}
           </div>
 
           <div className="relative w-full sm:w-80">
@@ -1710,6 +1947,28 @@ export default function LocationTab({
           <table className="min-w-full divide-y divide-slate-200 dark:divide-slate-800 text-xs">
             <thead className="sticky top-0 z-10 bg-slate-50 dark:bg-slate-950">
               <tr>
+                {!readOnly && (
+                  <th className="px-3 py-2.5 text-center">
+                    <input
+                      type="checkbox"
+                      checked={
+                        items.length > 0 &&
+                        items.every((i) => selectedBarcodes.has(i.barcode))
+                      }
+                      onChange={(e) => {
+                        if (e.target.checked) {
+                          setSelectedBarcodes(
+                            new Set(items.map((i) => i.barcode))
+                          );
+                        } else {
+                          setSelectedBarcodes(new Set());
+                        }
+                      }}
+                      className="h-3.5 w-3.5 rounded accent-indigo-600 cursor-pointer"
+                      title="Select all rows"
+                    />
+                  </th>
+                )}
                 <th className="px-3 py-2.5 text-left font-bold text-slate-500 dark:text-slate-400">
                   #
                 </th>
@@ -1745,7 +2004,7 @@ export default function LocationTab({
               {loading && items.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={readOnly ? 8 : 9}
+                    colSpan={readOnly ? 8 : 10}
                     className="px-4 py-10 text-center text-slate-500 dark:text-slate-400"
                   >
                     Loading location items...
@@ -1754,7 +2013,7 @@ export default function LocationTab({
               ) : items.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={readOnly ? 8 : 9}
+                    colSpan={readOnly ? 8 : 10}
                     className="px-4 py-10 text-center text-slate-500 dark:text-slate-400"
                   >
                     {searchQuery.trim()
@@ -1766,8 +2025,29 @@ export default function LocationTab({
                 items.map((row, idx) => (
                   <tr
                     key={`${row.barcode}-${row.location}`}
-                    className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40"
+                    className={`hover:bg-slate-50/80 dark:hover:bg-slate-800/40 ${
+                      selectedBarcodes.has(row.barcode)
+                        ? "bg-indigo-50/70 dark:bg-indigo-950/30"
+                        : ""
+                    }`}
                   >
+                    {!readOnly && (
+                      <td className="px-3 py-2.5 text-center">
+                        <input
+                          type="checkbox"
+                          checked={selectedBarcodes.has(row.barcode)}
+                          onChange={(e) => {
+                            setSelectedBarcodes((prev) => {
+                              const next = new Set(prev);
+                              if (e.target.checked) next.add(row.barcode);
+                              else next.delete(row.barcode);
+                              return next;
+                            });
+                          }}
+                          className="h-3.5 w-3.5 rounded accent-indigo-600 cursor-pointer"
+                        />
+                      </td>
+                    )}
                     <td className="px-3 py-2.5 text-slate-400 tabular-nums">
                       {idx + 1}
                     </td>
@@ -1836,62 +2116,256 @@ export default function LocationTab({
         </div>
       </section>
 
-      {/* EXPAND SECTION MODAL */}
+      {/* EXPAND SECTION MODAL (With Individual & Bulk Sub-Location Move/Delete) */}
       {expandedSection && (
         <div
           className={`fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 ${hideOnPrint}`}
         >
-          <div className="w-full max-w-4xl rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden">
+          <div className="w-full max-w-5xl rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden">
             <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 bg-gradient-to-r from-indigo-600 to-teal-600 px-5 py-4 text-white">
               <h3 className="text-base font-extrabold">
                 {expandedSection === "WIP"
                   ? "WIP Locations (WIP1 - WIP10)"
-                  : `Section ${expandedSection} — All Locations`}
+                  : `Section ${expandedSection} — Sub-Locations`}
               </h3>
               <button
                 type="button"
-                onClick={() => setExpandedSection(null)}
+                onClick={() => {
+                  setExpandedSection(null);
+                  setSelectedSubLocations(new Set());
+                }}
                 className="rounded-lg p-1 hover:bg-white/20 cursor-pointer"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
-            <div className="p-5 grid grid-cols-2 sm:grid-cols-4 gap-2.5 max-h-[70vh] overflow-y-auto">
+
+            {!readOnly && (
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 px-5 py-3">
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const occupiedInSection = getLocationsForSection(
+                        expandedSection
+                      ).filter((l) => (locationCounts[l] || 0) > 0);
+                      setSelectedSubLocations(new Set(occupiedInSection));
+                    }}
+                    className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1 font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                  >
+                    Select All Occupied
+                  </button>
+                  {selectedSubLocations.size > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedSubLocations(new Set())}
+                      className="rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1 font-semibold text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                    >
+                      Clear Selection ({selectedSubLocations.size})
+                    </button>
+                  )}
+                </div>
+
+                {selectedSubLocations.size > 0 && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={openMoveDialogForSelectedSubLocations}
+                      className="inline-flex items-center gap-1 rounded-lg bg-sky-600 hover:bg-sky-500 px-3 py-1.5 text-xs font-bold text-white cursor-pointer"
+                    >
+                      <ArrowRightLeft className="h-3.5 w-3.5" />
+                      Move Selected ({selectedSubLocations.size})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleBulkDeleteSubLocations}
+                      className="inline-flex items-center gap-1 rounded-lg bg-rose-600 hover:bg-rose-500 px-3 py-1.5 text-xs font-bold text-white cursor-pointer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Bulk Delete Selected ({selectedSubLocations.size})
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="p-5 grid grid-cols-2 sm:grid-cols-4 gap-2.5 max-h-[65vh] overflow-y-auto">
               {getLocationsForSection(expandedSection).map((loc) => {
                 const count = locationCounts[loc] || 0;
                 const isSelected = loc === selectedLocation;
+                const isTicked = selectedSubLocations.has(loc);
                 return (
-                  <button
+                  <div
                     key={loc}
-                    type="button"
-                    onClick={() => {
-                      setSearchQuery("");
-                      setSelectedLocation(loc);
-                      setExpandedSection(null);
-                    }}
-                    className={`rounded-xl border p-3 text-left transition-all cursor-pointer ${
-                      isSelected
+                    className={`rounded-xl border p-3 transition-all flex flex-col justify-between gap-2 ${
+                      isTicked
+                        ? "border-rose-400 bg-rose-50/60 dark:bg-rose-950/30 ring-2 ring-rose-400/40"
+                        : isSelected
                         ? "border-indigo-500 bg-indigo-50 dark:bg-indigo-950/60 ring-2 ring-indigo-500/40"
                         : count > 0
-                        ? "border-emerald-300 dark:border-emerald-700 bg-emerald-50/80 dark:bg-emerald-950/40 hover:bg-emerald-100 dark:hover:bg-emerald-900/50"
-                        : "border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 hover:bg-slate-100 dark:hover:bg-slate-800"
+                        ? "border-emerald-300 dark:border-emerald-700 bg-emerald-50/80 dark:bg-emerald-950/40"
+                        : "border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950"
                     }`}
                   >
-                    <div className="text-sm font-extrabold text-slate-900 dark:text-white">
-                      {loc}
+                    <div className="flex items-start justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSearchQuery("");
+                          setSelectedLocation(loc);
+                          setExpandedSection(null);
+                        }}
+                        className="text-left cursor-pointer flex-1"
+                      >
+                        <div className="text-sm font-extrabold text-slate-900 dark:text-white hover:underline">
+                          {loc}
+                        </div>
+                        <div
+                          className={`text-xs font-semibold mt-0.5 tabular-nums ${
+                            count > 0
+                              ? "text-emerald-700 dark:text-emerald-300"
+                              : "text-slate-400"
+                          }`}
+                        >
+                          {count} items
+                        </div>
+                      </button>
+
+                      {!readOnly && count > 0 && (
+                        <input
+                          type="checkbox"
+                          checked={isTicked}
+                          onChange={(e) => {
+                            setSelectedSubLocations((prev) => {
+                              const next = new Set(prev);
+                              if (e.target.checked) next.add(loc);
+                              else next.delete(loc);
+                              return next;
+                            });
+                          }}
+                          className="h-4 w-4 rounded accent-rose-600 cursor-pointer shrink-0 mt-0.5"
+                          title={`Select ${loc}`}
+                        />
+                      )}
                     </div>
-                    <div
-                      className={`text-xs font-semibold mt-0.5 tabular-nums ${
-                        count > 0
-                          ? "text-emerald-700 dark:text-emerald-300"
-                          : "text-slate-400"
-                      }`}
-                    >
-                      {count} items
-                    </div>
-                  </button>
+
+                    {!readOnly && count > 0 && (
+                      <div className="flex items-center justify-end gap-1 pt-1 border-t border-black/5 dark:border-white/10">
+                        <button
+                          type="button"
+                          onClick={() => openMoveDialogForLocation(loc, count)}
+                          className="inline-flex items-center gap-1 rounded-md bg-sky-100 dark:bg-sky-950/70 px-2 py-0.5 text-[10px] font-bold text-sky-700 dark:text-sky-300 hover:bg-sky-200 dark:hover:bg-sky-900 cursor-pointer"
+                          title={`Move all items in ${loc}`}
+                        >
+                          <ArrowRightLeft className="h-2.5 w-2.5" />
+                          Move
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleDeleteSingleSubLocation(loc, count)
+                          }
+                          className="inline-flex items-center gap-1 rounded-md bg-rose-100 dark:bg-rose-950/70 px-2 py-0.5 text-[10px] font-bold text-rose-700 dark:text-rose-300 hover:bg-rose-200 dark:hover:bg-rose-900 cursor-pointer"
+                          title={`Delete sub-location ${loc}`}
+                        >
+                          <Trash2 className="h-2.5 w-2.5" />
+                          Delete
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 );
               })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MOVE LOCATION / BULK MOVE MODAL */}
+      {moveDialog && (
+        <div
+          className={`fixed inset-0 z-[60] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 ${hideOnPrint}`}
+        >
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden">
+            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 bg-gradient-to-r from-sky-600 to-indigo-600 px-5 py-4 text-white">
+              <div>
+                <h3 className="text-base font-extrabold flex items-center gap-2">
+                  <ArrowRightLeft className="h-4 w-4" />
+                  Move Tyres to Another Location
+                </h3>
+                <p className="text-xs text-white/85 mt-0.5">
+                  Moving {moveDialog.count} tyre(s)
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMoveDialog(null)}
+                className="rounded-lg p-1 hover:bg-white/20 cursor-pointer"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4">
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-3 text-xs font-semibold text-slate-700 dark:text-slate-200">
+                <div className="text-[10px] uppercase font-bold text-slate-400 mb-0.5">
+                  Source:
+                </div>
+                {moveDialog.label}
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300 mb-1.5">
+                  Target Location:
+                </label>
+                <select
+                  value={moveTargetLocation}
+                  onChange={(e) => setMoveTargetLocation(e.target.value)}
+                  className="w-full rounded-xl border-2 border-sky-500/70 bg-slate-50 dark:bg-slate-950 px-3.5 py-2.5 text-sm font-extrabold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-sky-500"
+                >
+                  {ALL_LOCATIONS.filter((loc) => {
+                    if (
+                      moveDialog.mode === "location" &&
+                      loc === moveDialog.fromLocation
+                    ) {
+                      return false;
+                    }
+                    if (
+                      moveDialog.mode === "locations" &&
+                      moveDialog.fromLocations?.includes(loc)
+                    ) {
+                      return false;
+                    }
+                    return true;
+                  }).map((loc) => {
+                    const cnt = locationCounts[loc] || 0;
+                    return (
+                      <option key={`move-target-${loc}`} value={loc}>
+                        {loc} {cnt > 0 ? `(${cnt} items)` : "(Empty)"}
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setMoveDialog(null)}
+                  className="rounded-xl border border-slate-200 dark:border-slate-700 px-4 py-2 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={moving || !moveTargetLocation}
+                  onClick={confirmMoveItems}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-sky-600 hover:bg-sky-500 px-5 py-2 text-xs font-extrabold text-white shadow-sm disabled:opacity-50 cursor-pointer"
+                >
+                  <ArrowRightLeft className="h-3.5 w-3.5" />
+                  {moving ? "Moving..." : `Move to ${moveTargetLocation}`}
+                </button>
+              </div>
             </div>
           </div>
         </div>

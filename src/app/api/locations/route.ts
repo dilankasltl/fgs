@@ -543,8 +543,48 @@ export async function DELETE(req: NextRequest) {
       return NextResponse.json({ ok: true, deletedCount: res.deletedCount });
     }
 
+    const body = await req.json().catch(() => null);
+    if (body && Array.isArray(body.barcodes) && body.barcodes.length > 0) {
+      const cleanBarcodes = Array.from(
+        new Set(
+          body.barcodes
+            .map((b: unknown) => String(b || "").trim().toUpperCase())
+            .filter(Boolean)
+        )
+      );
+      if (cleanBarcodes.length === 0) {
+        return NextResponse.json(
+          { error: "No valid barcodes provided for bulk delete." },
+          { status: 400 }
+        );
+      }
+      const res = await locCol.deleteMany({ barcode: { $in: cleanBarcodes } });
+      return NextResponse.json({ ok: true, deletedCount: res.deletedCount });
+    }
+
+    if (body && Array.isArray(body.locations) && body.locations.length > 0) {
+      const cleanLocs = Array.from(
+        new Set(
+          body.locations
+            .map((l: unknown) => normalizeLocationCode(String(l || "")))
+            .filter((l: string) => ALL_LOCATION_SET.has(l))
+        )
+      );
+      if (cleanLocs.length === 0) {
+        return NextResponse.json(
+          { error: "No valid locations provided for bulk delete." },
+          { status: 400 }
+        );
+      }
+      const res = await locCol.deleteMany({ location: { $in: cleanLocs } });
+      return NextResponse.json({ ok: true, deletedCount: res.deletedCount });
+    }
+
     return NextResponse.json(
-      { error: "Provide barcode, location, or valid section (A, B, C, WIP)." },
+      {
+        error:
+          "Provide barcode, location, section, or JSON barcodes/locations array.",
+      },
       { status: 400 }
     );
   } catch (err) {
@@ -555,6 +595,122 @@ export async function DELETE(req: NextRequest) {
           err instanceof Error
             ? err.message
             : "Failed to delete location items.",
+      },
+      { status: 500 }
+    );
+  }
+}
+
+export async function PATCH(req: NextRequest) {
+  try {
+    const session = await getSessionUser();
+    if (!session) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+    if (!session.permissions.canEditFgs) {
+      return NextResponse.json(
+        {
+          error:
+            "Read-only access: moving location items is disabled for your account.",
+        },
+        { status: 403 }
+      );
+    }
+
+    const body = await req.json().catch(() => ({}));
+    const targetLocation = normalizeLocationCode(
+      String(body?.targetLocation || "")
+    );
+    if (!ALL_LOCATION_SET.has(targetLocation)) {
+      return NextResponse.json(
+        { error: `Invalid target location: "${targetLocation || "empty"}".` },
+        { status: 400 }
+      );
+    }
+
+    const db = await getDb();
+    const locCol = db.collection("fgs_locations");
+    const now = new Date().toISOString();
+    let filter: Record<string, unknown> | null = null;
+
+    if (Array.isArray(body?.barcodes) && body.barcodes.length > 0) {
+      const cleanBarcodes = Array.from(
+        new Set(
+          body.barcodes
+            .map((b: unknown) => String(b || "").trim().toUpperCase())
+            .filter(Boolean)
+        )
+      );
+      if (cleanBarcodes.length === 0) {
+        return NextResponse.json(
+          { error: "No valid barcodes provided to move." },
+          { status: 400 }
+        );
+      }
+      filter = {
+        barcode: { $in: cleanBarcodes },
+        location: { $ne: targetLocation },
+      };
+    } else if (Array.isArray(body?.fromLocations) && body.fromLocations.length > 0) {
+      const cleanLocs = Array.from(
+        new Set(
+          body.fromLocations
+            .map((l: unknown) => normalizeLocationCode(String(l || "")))
+            .filter((l: string) => ALL_LOCATION_SET.has(l) && l !== targetLocation)
+        )
+      );
+      if (cleanLocs.length === 0) {
+        return NextResponse.json(
+          { error: "Select at least one source location different from target." },
+          { status: 400 }
+        );
+      }
+      filter = { location: { $in: cleanLocs } };
+    } else if (body?.fromLocation) {
+      const fromLocation = normalizeLocationCode(String(body.fromLocation));
+      if (!ALL_LOCATION_SET.has(fromLocation)) {
+        return NextResponse.json(
+          { error: `Invalid source location: "${fromLocation}".` },
+          { status: 400 }
+        );
+      }
+      if (fromLocation === targetLocation) {
+        return NextResponse.json(
+          { error: "Source and target location cannot be the same." },
+          { status: 400 }
+        );
+      }
+      filter = { location: fromLocation };
+    }
+
+    if (!filter) {
+      return NextResponse.json(
+        { error: "Provide barcodes, fromLocation, or fromLocations to move." },
+        { status: 400 }
+      );
+    }
+
+    const res = await locCol.updateMany(filter, {
+      $set: {
+        location: targetLocation,
+        movedAt: now,
+        movedBy: session.user.username,
+      },
+    });
+
+    return NextResponse.json({
+      ok: true,
+      targetLocation,
+      modifiedCount: res.modifiedCount,
+    });
+  } catch (err) {
+    console.error("Locations PATCH error:", err);
+    return NextResponse.json(
+      {
+        error:
+          err instanceof Error
+            ? err.message
+            : "Failed to move location items.",
       },
       { status: 500 }
     );
