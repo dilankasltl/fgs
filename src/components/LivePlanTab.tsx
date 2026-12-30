@@ -44,6 +44,8 @@ interface LivePlanSlotView {
   curingTimeMinutes: number;
   curingTimeHours: number;
   greenTyreWeight: number;
+  dayNoOfTyres: number;
+  nightNoOfTyres: number;
   noOfTyres: number;
 }
 
@@ -56,6 +58,8 @@ interface LivePlanPressView {
   dayPlanTyres: number;
   nightPlanTyres: number;
   totalPlanTyres: number;
+  dayPlanWeight: number;
+  nightPlanWeight: number;
   totalPlanWeight: number;
   slots: LivePlanSlotView[];
 }
@@ -68,6 +72,8 @@ interface LivePlanLineView {
   dayPlanTyres: number;
   nightPlanTyres: number;
   totalPlanTyres: number;
+  dayPlanWeight: number;
+  nightPlanWeight: number;
   totalPlanWeight: number;
   presses: LivePlanPressView[];
 }
@@ -92,6 +98,8 @@ interface LivePlanSummary {
   dayPlanTyres: number;
   nightPlanTyres: number;
   totalPlanTyres: number;
+  dayPlanWeight: number;
+  nightPlanWeight: number;
   totalPlanWeight: number;
 }
 
@@ -143,11 +151,12 @@ function recomputeLines(lines: LivePlanLineView[]): {
     let lineDayTyres = 0;
     let lineNightTyres = 0;
     let lineTyres = 0;
+    let lineDayWeight = 0;
+    let lineNightWeight = 0;
     let lineWeight = 0;
 
     const updatedPresses = line.presses.map((p) => {
       let maxCuringMinutes = 0;
-      let pressWeight = 0;
       let activeMouldsCount = 0;
 
       for (const s of p.slots) {
@@ -158,8 +167,6 @@ function recomputeLines(lines: LivePlanLineView[]): {
           if (s.live.curingTimeMinutes > maxCuringMinutes) {
             maxCuringMinutes = s.live.curingTimeMinutes;
           }
-          // Total Plan Wt = Sum of Green Wt (kg) of assigned tyres in this Press
-          pressWeight = round3(pressWeight + s.live.greenTyreWeight);
         }
         if (s.changing.pid2) {
           changingAssigned++;
@@ -181,17 +188,34 @@ function recomputeLines(lines: LivePlanLineView[]): {
       const nightPlanTyres = activeMouldsCount * nightLoadingsCount;
 
       let pressTyres = 0;
+      let pressDayWeight = 0;
+      let pressNightWeight = 0;
+      let pressWeight = 0;
+
       const updatedSlots = p.slots.map((s) => {
+        const dayNoOfTyres = scheduledCount > 0 ? dayLoadingsCount : 0;
+        const nightNoOfTyres = scheduledCount > 0 ? nightLoadingsCount : 0;
         const effectiveNoOfTyres =
           scheduledCount > 0 ? scheduledCount : s.noOfTyres;
         if (s.live.pid2) {
           pressTyres += effectiveNoOfTyres;
+          pressDayWeight = round3(
+            pressDayWeight + s.live.greenTyreWeight * dayNoOfTyres
+          );
+          pressNightWeight = round3(
+            pressNightWeight + s.live.greenTyreWeight * nightNoOfTyres
+          );
+          pressWeight = round3(
+            pressWeight + s.live.greenTyreWeight * effectiveNoOfTyres
+          );
         }
         return {
           ...s,
           curingTimeMinutes: s.live.curingTimeMinutes,
           curingTimeHours: s.live.curingTimeHours,
           greenTyreWeight: s.live.greenTyreWeight,
+          dayNoOfTyres,
+          nightNoOfTyres,
           noOfTyres: effectiveNoOfTyres,
         };
       });
@@ -199,6 +223,8 @@ function recomputeLines(lines: LivePlanLineView[]): {
       lineDayTyres += dayPlanTyres;
       lineNightTyres += nightPlanTyres;
       lineTyres += pressTyres;
+      lineDayWeight = round3(lineDayWeight + pressDayWeight);
+      lineNightWeight = round3(lineNightWeight + pressNightWeight);
       lineWeight = round3(lineWeight + pressWeight);
 
       return {
@@ -209,6 +235,8 @@ function recomputeLines(lines: LivePlanLineView[]): {
         nightPlanTyres,
         slots: updatedSlots,
         totalPlanTyres: pressTyres,
+        dayPlanWeight: round2(pressDayWeight),
+        nightPlanWeight: round2(pressNightWeight),
         totalPlanWeight: round2(pressWeight),
       };
     });
@@ -219,6 +247,8 @@ function recomputeLines(lines: LivePlanLineView[]): {
       dayPlanTyres: lineDayTyres,
       nightPlanTyres: lineNightTyres,
       totalPlanTyres: lineTyres,
+      dayPlanWeight: round2(lineDayWeight),
+      nightPlanWeight: round2(lineNightWeight),
       totalPlanWeight: round2(lineWeight),
       presses: updatedPresses,
     };
@@ -235,6 +265,12 @@ function recomputeLines(lines: LivePlanLineView[]): {
       dayPlanTyres: updatedLines.reduce((s, l) => s + l.dayPlanTyres, 0),
       nightPlanTyres: updatedLines.reduce((s, l) => s + l.nightPlanTyres, 0),
       totalPlanTyres: updatedLines.reduce((s, l) => s + l.totalPlanTyres, 0),
+      dayPlanWeight: round2(
+        updatedLines.reduce((s, l) => s + l.dayPlanWeight, 0)
+      ),
+      nightPlanWeight: round2(
+        updatedLines.reduce((s, l) => s + l.nightPlanWeight, 0)
+      ),
       totalPlanWeight: round2(
         updatedLines.reduce((s, l) => s + l.totalPlanWeight, 0)
       ),
@@ -492,6 +528,8 @@ export default function LivePlanTab({
     dayPlanTyres: 0,
     nightPlanTyres: 0,
     totalPlanTyres: 0,
+    dayPlanWeight: 0,
+    nightPlanWeight: 0,
     totalPlanWeight: 0,
   });
   const [lines, setLines] = useState<LivePlanLineView[]>([]);
@@ -531,6 +569,8 @@ export default function LivePlanTab({
           dayPlanTyres: 0,
           nightPlanTyres: 0,
           totalPlanTyres: 0,
+          dayPlanWeight: 0,
+          nightPlanWeight: 0,
           totalPlanWeight: 0,
         }
       );
@@ -648,6 +688,8 @@ export default function LivePlanTab({
         dayPlanTyres: 0,
         nightPlanTyres: 0,
         totalPlanTyres: 0,
+        dayPlanWeight: 0,
+        nightPlanWeight: 0,
         totalPlanWeight: 0,
         presses: [],
       },
@@ -678,6 +720,8 @@ export default function LivePlanTab({
         curingTimeMinutes: 0,
         curingTimeHours: 0,
         greenTyreWeight: 0,
+        dayNoOfTyres: 0,
+        nightNoOfTyres: 0,
         noOfTyres: 5,
       })
     );
@@ -697,6 +741,8 @@ export default function LivePlanTab({
                   dayPlanTyres: 0,
                   nightPlanTyres: 0,
                   totalPlanTyres: 0,
+                  dayPlanWeight: 0,
+                  nightPlanWeight: 0,
                   totalPlanWeight: 0,
                   slots: defaultSlots,
                 },
@@ -764,6 +810,12 @@ export default function LivePlanTab({
                           curingTimeMinutes: 0,
                           curingTimeHours: 0,
                           greenTyreWeight: 0,
+                          dayNoOfTyres: p.loadingTimes.filter(
+                            (lt) => lt.shift === "DAY"
+                          ).length,
+                          nightNoOfTyres: p.loadingTimes.filter(
+                            (lt) => lt.shift === "NIGHT"
+                          ).length,
                           noOfTyres:
                             p.loadingTimes.length > 0
                               ? p.loadingTimes.length
@@ -1025,6 +1077,15 @@ export default function LivePlanTab({
             <p className="mt-1 text-2xl font-bold text-cyan-800 dark:text-cyan-200 tabular-nums">
               {fmtNum(summary.totalPlanWeight)}
             </p>
+            <div className="mt-1 flex items-center gap-2 text-[10px] font-bold">
+              <span className="text-amber-700 dark:text-amber-300">
+                Day: {fmtNum(summary.dayPlanWeight)}
+              </span>
+              <span className="text-slate-400">&middot;</span>
+              <span className="text-violet-700 dark:text-violet-300">
+                Night: {fmtNum(summary.nightPlanWeight)}
+              </span>
+            </div>
           </div>
           <div className="h-9 w-9 rounded-xl bg-cyan-500/15 text-cyan-600 dark:text-cyan-400 flex items-center justify-center">
             <Weight className="h-4 w-4" />
@@ -1208,16 +1269,18 @@ export default function LivePlanTab({
 
                 <div className="flex flex-wrap items-center gap-2 text-xs">
                   <span className="rounded-lg bg-amber-500/15 dark:bg-amber-500/20 px-2.5 py-1 font-bold text-amber-800 dark:text-amber-300 tabular-nums">
-                    Day Plan: {fmtNum(line.dayPlanTyres)}
+                    Day: {fmtNum(line.dayPlanTyres)} pcs &middot;{" "}
+                    {fmtNum(line.dayPlanWeight)} kg
                   </span>
                   <span className="rounded-lg bg-violet-500/15 dark:bg-violet-500/20 px-2.5 py-1 font-bold text-violet-800 dark:text-violet-300 tabular-nums">
-                    Night Plan: {fmtNum(line.nightPlanTyres)}
+                    Night: {fmtNum(line.nightPlanTyres)} pcs &middot;{" "}
+                    {fmtNum(line.nightPlanWeight)} kg
                   </span>
                   <span className="rounded-lg bg-indigo-500/10 dark:bg-indigo-500/20 px-2.5 py-1 font-bold text-indigo-700 dark:text-indigo-300 tabular-nums">
-                    Total Plan: {fmtNum(line.totalPlanTyres)}
+                    Total Plan: {fmtNum(line.totalPlanTyres)} pcs
                   </span>
                   <span className="rounded-lg bg-cyan-500/10 dark:bg-cyan-500/20 px-2.5 py-1 font-bold text-cyan-800 dark:text-cyan-300 tabular-nums">
-                    Plan Weight: {fmtNum(line.totalPlanWeight)} kg
+                    Total Wt: {fmtNum(line.totalPlanWeight)} kg
                   </span>
                 </div>
               </div>
@@ -1322,13 +1385,13 @@ export default function LivePlanTab({
                       MOULD CHANGING
                     </th>
                     <th
-                      colSpan={canEdit ? 4 : 3}
+                      colSpan={canEdit ? 6 : 5}
                       className="bg-slate-100 dark:bg-slate-800 px-3 py-1.5 text-center text-slate-700 dark:text-slate-200 border-r-2 border-slate-300 dark:border-slate-700"
                     >
                       Mould Specs &amp; Qty
                     </th>
                     <th
-                      colSpan={6}
+                      colSpan={8}
                       className="bg-indigo-100/90 dark:bg-indigo-950/80 px-3 py-1.5 text-center text-indigo-900 dark:text-indigo-200"
                     >
                       Press Plan &amp; Day / Night Loading Schedule
@@ -1376,6 +1439,12 @@ export default function LivePlanTab({
                     <th className="px-2 py-2 font-bold text-right whitespace-nowrap">
                       Green Wt (kg)
                     </th>
+                    <th className="px-2 py-2 font-bold text-right whitespace-nowrap bg-amber-50/70 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200">
+                      Day No
+                    </th>
+                    <th className="px-2 py-2 font-bold text-right whitespace-nowrap bg-violet-50/70 dark:bg-violet-950/40 text-violet-900 dark:text-violet-200">
+                      Night No
+                    </th>
                     <th className="px-2 py-2 font-bold text-right whitespace-nowrap">
                       No of Tyre
                     </th>
@@ -1395,6 +1464,12 @@ export default function LivePlanTab({
                     <th className="px-2 py-2 font-bold text-right whitespace-nowrap bg-indigo-50/70 dark:bg-indigo-950/40 text-indigo-900 dark:text-indigo-200">
                       Total Plan Tyres
                     </th>
+                    <th className="px-2 py-2 font-bold text-right whitespace-nowrap bg-amber-50/70 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200">
+                      Day Plan Wt
+                    </th>
+                    <th className="px-2 py-2 font-bold text-right whitespace-nowrap bg-violet-50/70 dark:bg-violet-950/40 text-violet-900 dark:text-violet-200">
+                      Night Plan Wt
+                    </th>
                     <th className="px-2 py-2 font-bold text-right whitespace-nowrap bg-cyan-50/70 dark:bg-cyan-950/40 text-cyan-900 dark:text-cyan-200">
                       Total Plan Wt
                     </th>
@@ -1411,7 +1486,7 @@ export default function LivePlanTab({
                   {line.presses.length === 0 ? (
                     <tr>
                       <td
-                        colSpan={canEdit ? 19 : 18}
+                        colSpan={canEdit ? 23 : 22}
                         className="px-4 py-8 text-center text-slate-500 dark:text-slate-400"
                       >
                         No presses in this line yet. Click &ldquo;Add Press&rdquo; above.
@@ -1656,6 +1731,28 @@ export default function LivePlanTab({
                                   )}
                                 </td>
 
+                                {/* Day No of Tyre (from DAY loadings) */}
+                                <td className="px-2 py-1.5 text-right tabular-nums bg-amber-50/40 dark:bg-amber-950/15">
+                                  {hasAutoSchedule && slot.live.pid2 ? (
+                                    <span className="font-bold text-amber-800 dark:text-amber-200">
+                                      {fmtNum(slot.dayNoOfTyres)}
+                                    </span>
+                                  ) : (
+                                    <span className="text-slate-400">-</span>
+                                  )}
+                                </td>
+
+                                {/* Night No of Tyre (from NIGHT loadings) */}
+                                <td className="px-2 py-1.5 text-right tabular-nums bg-violet-50/40 dark:bg-violet-950/15">
+                                  {hasAutoSchedule && slot.live.pid2 ? (
+                                    <span className="font-bold text-violet-800 dark:text-violet-200">
+                                      {fmtNum(slot.nightNoOfTyres)}
+                                    </span>
+                                  ) : (
+                                    <span className="text-slate-400">-</span>
+                                  )}
+                                </td>
+
                                 {/* No of Tyre (auto = loadingTimes.length when scheduled, else editable default 5) */}
                                 <td className="px-2 py-1.5 text-right tabular-nums">
                                   <SlotQtyInput
@@ -1728,6 +1825,24 @@ export default function LivePlanTab({
                                     >
                                       <span className="inline-block rounded-md bg-indigo-600/15 dark:bg-indigo-500/20 px-2 py-0.5 font-extrabold text-indigo-700 dark:text-indigo-300">
                                         {fmtNum(press.totalPlanTyres)}
+                                      </span>
+                                    </td>
+
+                                    <td
+                                      rowSpan={spanCount}
+                                      className="px-2.5 py-2 align-middle text-right tabular-nums bg-amber-50/50 dark:bg-amber-950/20 whitespace-nowrap"
+                                    >
+                                      <span className="inline-block rounded-md bg-amber-500/20 dark:bg-amber-500/25 px-2 py-0.5 font-extrabold text-amber-800 dark:text-amber-200">
+                                        {fmtNum(press.dayPlanWeight)} kg
+                                      </span>
+                                    </td>
+
+                                    <td
+                                      rowSpan={spanCount}
+                                      className="px-2.5 py-2 align-middle text-right tabular-nums bg-violet-50/50 dark:bg-violet-950/20 whitespace-nowrap"
+                                    >
+                                      <span className="inline-block rounded-md bg-violet-500/20 dark:bg-violet-500/25 px-2 py-0.5 font-extrabold text-violet-800 dark:text-violet-200">
+                                        {fmtNum(press.nightPlanWeight)} kg
                                       </span>
                                     </td>
 

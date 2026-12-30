@@ -56,6 +56,8 @@ export interface LivePlanSlotView {
   curingTimeMinutes: number;
   curingTimeHours: number;
   greenTyreWeight: number;
+  dayNoOfTyres: number;
+  nightNoOfTyres: number;
   noOfTyres: number;
 }
 
@@ -68,6 +70,8 @@ export interface LivePlanPressView {
   dayPlanTyres: number;
   nightPlanTyres: number;
   totalPlanTyres: number;
+  dayPlanWeight: number;
+  nightPlanWeight: number;
   totalPlanWeight: number;
   slots: LivePlanSlotView[];
 }
@@ -80,6 +84,8 @@ export interface LivePlanLineView {
   dayPlanTyres: number;
   nightPlanTyres: number;
   totalPlanTyres: number;
+  dayPlanWeight: number;
+  nightPlanWeight: number;
   totalPlanWeight: number;
   presses: LivePlanPressView[];
 }
@@ -288,6 +294,8 @@ export async function GET() {
       let lineTotalTyres = 0;
       let lineDayTyres = 0;
       let lineNightTyres = 0;
+      let lineDayWeight = 0;
+      let lineNightWeight = 0;
       let lineTotalWeight = 0;
 
       const presses: LivePlanPressView[] = (line.presses || []).map((p) => {
@@ -300,7 +308,6 @@ export async function GET() {
         }));
 
         let maxCuringMinutes = 0;
-        let pressTotalWeight = 0;
         let activeMouldsCount = 0;
 
         for (const r of resolved) {
@@ -309,8 +316,6 @@ export async function GET() {
             if (r.live.curingTimeMinutes > maxCuringMinutes) {
               maxCuringMinutes = r.live.curingTimeMinutes;
             }
-            // Total Plan Wt = sum of Green Wt (kg) for active moulds in this press
-            pressTotalWeight = round3(pressTotalWeight + r.live.greenTyreWeight);
           }
         }
 
@@ -330,12 +335,27 @@ export async function GET() {
         const nightPlanTyres = activeMouldsCount * nightLoadingsCount;
 
         let pressTotalTyres = 0;
+        let pressDayWeight = 0;
+        let pressNightWeight = 0;
+        let pressTotalWeight = 0;
+
         const slots: LivePlanSlotView[] = resolved.map((r) => {
           const isAssigned = Boolean(r.live.pid2);
+          const dayNoOfTyres = scheduledCount > 0 ? dayLoadingsCount : 0;
+          const nightNoOfTyres = scheduledCount > 0 ? nightLoadingsCount : 0;
           const effectiveNoOfTyres =
             scheduledCount > 0 ? scheduledCount : r.storedNoOfTyres;
           if (isAssigned) {
             pressTotalTyres += effectiveNoOfTyres;
+            pressDayWeight = round3(
+              pressDayWeight + r.live.greenTyreWeight * dayNoOfTyres
+            );
+            pressNightWeight = round3(
+              pressNightWeight + r.live.greenTyreWeight * nightNoOfTyres
+            );
+            pressTotalWeight = round3(
+              pressTotalWeight + r.live.greenTyreWeight * effectiveNoOfTyres
+            );
           }
           return {
             slotId: r.slotId,
@@ -344,6 +364,8 @@ export async function GET() {
             curingTimeMinutes: r.live.curingTimeMinutes,
             curingTimeHours: r.live.curingTimeHours,
             greenTyreWeight: r.live.greenTyreWeight,
+            dayNoOfTyres,
+            nightNoOfTyres,
             noOfTyres: effectiveNoOfTyres,
           };
         });
@@ -351,6 +373,8 @@ export async function GET() {
         lineDayTyres += dayPlanTyres;
         lineNightTyres += nightPlanTyres;
         lineTotalTyres += pressTotalTyres;
+        lineDayWeight = round3(lineDayWeight + pressDayWeight);
+        lineNightWeight = round3(lineNightWeight + pressNightWeight);
         lineTotalWeight = round3(lineTotalWeight + pressTotalWeight);
 
         return {
@@ -362,6 +386,8 @@ export async function GET() {
           dayPlanTyres,
           nightPlanTyres,
           totalPlanTyres: pressTotalTyres,
+          dayPlanWeight: round2(pressDayWeight),
+          nightPlanWeight: round2(pressNightWeight),
           totalPlanWeight: round2(pressTotalWeight),
           slots,
         };
@@ -375,6 +401,8 @@ export async function GET() {
         dayPlanTyres: lineDayTyres,
         nightPlanTyres: lineNightTyres,
         totalPlanTyres: lineTotalTyres,
+        dayPlanWeight: round2(lineDayWeight),
+        nightPlanWeight: round2(lineNightWeight),
         totalPlanWeight: round2(lineTotalWeight),
         presses,
       };
@@ -409,6 +437,12 @@ export async function GET() {
       dayPlanTyres: lines.reduce((s, l) => s + l.dayPlanTyres, 0),
       nightPlanTyres: lines.reduce((s, l) => s + l.nightPlanTyres, 0),
       totalPlanTyres: lines.reduce((s, l) => s + l.totalPlanTyres, 0),
+      dayPlanWeight: round2(
+        lines.reduce((s, l) => s + l.dayPlanWeight, 0)
+      ),
+      nightPlanWeight: round2(
+        lines.reduce((s, l) => s + l.nightPlanWeight, 0)
+      ),
       totalPlanWeight: round2(
         lines.reduce((s, l) => s + l.totalPlanWeight, 0)
       ),
