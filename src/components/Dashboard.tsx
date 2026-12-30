@@ -114,6 +114,36 @@ function renderStatusCell(val: string | number | undefined | null) {
   );
 }
 
+function getFirstAllowedTab(
+  perms: ClientPermissions
+):
+  | "balance"
+  | "srt_moulds"
+  | "pob_moulds"
+  | "shipment_srt"
+  | "shipment_pob"
+  | "live_plan"
+  | "orders"
+  | "fgs"
+  | "location"
+  | "gt_merge"
+  | "timeline"
+  | "out"
+  | "ready_pdi"
+  | "users" {
+  if (perms.canViewBalance) return "balance";
+  if (perms.canViewPlanning) return "srt_moulds";
+  if (perms.canViewOrders) return "orders";
+  if (perms.canViewFgsTab) return "fgs";
+  if (perms.canViewLocation) return "location";
+  if (perms.canViewTimeline) return "timeline";
+  if (perms.canViewOut) return "out";
+  if (perms.canViewGtMerge) return "gt_merge";
+  if (perms.canViewReadyPdi) return "ready_pdi";
+  if (perms.canManageUsers) return "users";
+  return "balance";
+}
+
 export default function Dashboard() {
   const [theme, setTheme] = useState<"light" | "dark">("dark");
   const [authChecked, setAuthChecked] = useState(false);
@@ -203,6 +233,7 @@ export default function Dashboard() {
           if (active && data.authenticated) {
             setCurrentUser(data.user);
             setPermissions(data.permissions);
+            setActiveTab(getFirstAllowedTab(data.permissions));
           }
         }
       } catch {
@@ -327,12 +358,12 @@ export default function Dashboard() {
   }, [activeTab, currentUser, permissions, orders.length, loadingOrders, fetchOrders]);
 
   useEffect(() => {
-    if (!currentUser) return;
+    if (!currentUser || !permissions?.canViewBalance) return;
     const timer = setTimeout(() => {
       fetchBalance(balancePage, balanceSearch, onlyActiveTyres);
     }, 200);
     return () => clearTimeout(timer);
-  }, [currentUser, balancePage, balanceSearch, onlyActiveTyres, fetchBalance]);
+  }, [currentUser, permissions, balancePage, balanceSearch, onlyActiveTyres, fetchBalance]);
 
   const checkAutoSync = useCallback(async () => {
     if (!currentUser) return;
@@ -496,7 +527,7 @@ export default function Dashboard() {
         onLoginSuccess={(user, perms) => {
           setCurrentUser(user);
           setPermissions(perms);
-          setActiveTab("balance");
+          setActiveTab(getFirstAllowedTab(perms));
         }}
       />
     );
@@ -1045,7 +1076,7 @@ export default function Dashboard() {
         )}
 
         {/* TAB 1: ORDER BALANCE */}
-        {activeTab === "balance" && (
+        {activeTab === "balance" && permissions.canViewBalance && (
           <section className="space-y-4">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between bg-white dark:bg-slate-900 p-3.5 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-sm">
               <div className="relative flex-1 max-w-md">
