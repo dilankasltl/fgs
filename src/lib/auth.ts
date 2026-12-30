@@ -5,6 +5,41 @@ import { getDb } from "./mongodb";
 
 export type UserRole = "admin" | "fgs" | "planning" | "both";
 
+export type FgsTabKey =
+  | "balance"
+  | "orders"
+  | "fgs"
+  | "location"
+  | "timeline"
+  | "out"
+  | "gt_merge"
+  | "ready_pdi";
+
+export const ALL_FGS_TABS: FgsTabKey[] = [
+  "balance",
+  "orders",
+  "fgs",
+  "location",
+  "timeline",
+  "out",
+  "gt_merge",
+  "ready_pdi",
+];
+
+export const PERERA_FGS_TABS: FgsTabKey[] = [
+  "balance",
+  "orders",
+  "fgs",
+  "location",
+];
+
+export const AKILA_FGS_TABS: FgsTabKey[] = [
+  "balance",
+  "orders",
+  "gt_merge",
+  "ready_pdi",
+];
+
 export interface UserDoc {
   username: string;
   fullName: string;
@@ -12,6 +47,8 @@ export interface UserDoc {
   department: string;
   readOnly: boolean;
   active: boolean;
+  allowedTabs?: FgsTabKey[];
+  canDeleteCompletePdi?: boolean;
   passwordHash: string;
   createdAt: string;
   updatedAt: string;
@@ -24,6 +61,8 @@ export interface SafeUser {
   department: string;
   readOnly: boolean;
   active: boolean;
+  allowedTabs?: FgsTabKey[];
+  canDeleteCompletePdi?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -31,7 +70,15 @@ export interface SafeUser {
 export interface UserPermissions {
   canViewBalance: boolean;
   canViewFgs: boolean;
+  canViewOrders: boolean;
+  canViewFgsTab: boolean;
+  canViewLocation: boolean;
+  canViewTimeline: boolean;
+  canViewOut: boolean;
+  canViewGtMerge: boolean;
+  canViewReadyPdi: boolean;
   canEditFgs: boolean;
+  canDeleteCompletePdi: boolean;
   canViewPlanning: boolean;
   canEditPlanning: boolean;
   canSync: boolean;
@@ -73,6 +120,12 @@ export function toSafeUser(user: UserDoc): SafeUser {
     department: user.department,
     readOnly: Boolean(user.readOnly),
     active: user.active !== false,
+    ...(Array.isArray(user.allowedTabs) && user.allowedTabs.length > 0
+      ? { allowedTabs: user.allowedTabs }
+      : {}),
+    ...(user.canDeleteCompletePdi !== undefined
+      ? { canDeleteCompletePdi: Boolean(user.canDeleteCompletePdi) }
+      : {}),
     createdAt: user.createdAt,
     updatedAt: user.updatedAt,
   };
@@ -83,7 +136,15 @@ export function getPermissionsForUser(user: SafeUser): UserPermissions {
     return {
       canViewBalance: true,
       canViewFgs: true,
+      canViewOrders: true,
+      canViewFgsTab: true,
+      canViewLocation: true,
+      canViewTimeline: true,
+      canViewOut: true,
+      canViewGtMerge: true,
+      canViewReadyPdi: true,
       canEditFgs: true,
+      canDeleteCompletePdi: true,
       canViewPlanning: true,
       canEditPlanning: true,
       canSync: true,
@@ -91,23 +152,19 @@ export function getPermissionsForUser(user: SafeUser): UserPermissions {
       canManageUsers: true,
     };
   }
-  if (user.role === "fgs") {
-    return {
-      canViewBalance: true,
-      canViewFgs: true,
-      canEditFgs: !user.readOnly,
-      canViewPlanning: false,
-      canEditPlanning: false,
-      canSync: !user.readOnly,
-      canChangeDropboxUrl: false,
-      canManageUsers: false,
-    };
-  }
   if (user.role === "planning") {
     return {
       canViewBalance: true,
       canViewFgs: false,
+      canViewOrders: false,
+      canViewFgsTab: false,
+      canViewLocation: false,
+      canViewTimeline: false,
+      canViewOut: false,
+      canViewGtMerge: false,
+      canViewReadyPdi: false,
       canEditFgs: false,
+      canDeleteCompletePdi: false,
       canViewPlanning: true,
       canEditPlanning: !user.readOnly,
       canSync: !user.readOnly,
@@ -115,11 +172,67 @@ export function getPermissionsForUser(user: SafeUser): UserPermissions {
       canManageUsers: false,
     };
   }
+
+  const customTabs =
+    Array.isArray(user.allowedTabs) && user.allowedTabs.length > 0
+      ? new Set(user.allowedTabs)
+      : null;
+  const hasTab = (tab: FgsTabKey) => (customTabs ? customTabs.has(tab) : true);
+
+  const canViewBalance = hasTab("balance");
+  const canViewOrders = hasTab("orders");
+  const canViewFgsTab = hasTab("fgs");
+  const canViewLocation = hasTab("location");
+  const canViewTimeline = hasTab("timeline");
+  const canViewOut = hasTab("out");
+  const canViewGtMerge = hasTab("gt_merge");
+  const canViewReadyPdi = hasTab("ready_pdi");
+  const canViewFgs =
+    canViewOrders ||
+    canViewFgsTab ||
+    canViewLocation ||
+    canViewTimeline ||
+    canViewOut ||
+    canViewGtMerge ||
+    canViewReadyPdi;
+
+  const canDeleteCompletePdi =
+    user.username.toLowerCase() === "dhammika" ||
+    Boolean(user.canDeleteCompletePdi);
+
+  if (user.role === "fgs") {
+    return {
+      canViewBalance,
+      canViewFgs,
+      canViewOrders,
+      canViewFgsTab,
+      canViewLocation,
+      canViewTimeline,
+      canViewOut,
+      canViewGtMerge,
+      canViewReadyPdi,
+      canEditFgs: !user.readOnly,
+      canDeleteCompletePdi,
+      canViewPlanning: false,
+      canEditPlanning: false,
+      canSync: !user.readOnly,
+      canChangeDropboxUrl: false,
+      canManageUsers: false,
+    };
+  }
   // role === "both" (e.g. Dhammika: views both FGS & Planning)
   return {
-    canViewBalance: true,
-    canViewFgs: true,
+    canViewBalance,
+    canViewFgs,
+    canViewOrders,
+    canViewFgsTab,
+    canViewLocation,
+    canViewTimeline,
+    canViewOut,
+    canViewGtMerge,
+    canViewReadyPdi,
     canEditFgs: !user.readOnly,
+    canDeleteCompletePdi,
     canViewPlanning: true,
     canEditPlanning: !user.readOnly,
     canSync: !user.readOnly,
@@ -141,60 +254,151 @@ export function getDefaultDepartment(role: UserRole): string {
   }
 }
 
+let fgsSplitSeedChecked = false;
+
 export async function ensureDefaultUsers(db: Db): Promise<void> {
   const usersCol = db.collection<UserDoc>("users");
   const count = await usersCol.countDocuments({});
-  if (count > 0) return;
-
   const now = new Date().toISOString();
-  const defaults: UserDoc[] = [
-    {
-      username: "admin",
-      fullName: "Admin",
-      role: "admin",
-      department: "Administration",
-      readOnly: false,
-      active: true,
-      passwordHash: hashPassword("admin123"),
-      createdAt: now,
-      updatedAt: now,
-    },
-    {
-      username: "dimuthu",
-      fullName: "Dimuthu",
-      role: "fgs",
-      department: "FGS",
-      readOnly: false,
-      active: true,
-      passwordHash: hashPassword("dimuthu123"),
-      createdAt: now,
-      updatedAt: now,
-    },
-    {
-      username: "avishka",
-      fullName: "Avishka",
-      role: "planning",
-      department: "Planning",
-      readOnly: false,
-      active: true,
-      passwordHash: hashPassword("avishka123"),
-      createdAt: now,
-      updatedAt: now,
-    },
-    {
-      username: "dhammika",
-      fullName: "Dhammika",
-      role: "both",
-      department: "FGS & Planning",
-      readOnly: true,
-      active: true,
-      passwordHash: hashPassword("dhammika123"),
-      createdAt: now,
-      updatedAt: now,
-    },
-  ];
 
-  await usersCol.insertMany(defaults, { ordered: false });
+  if (count === 0) {
+    const defaults: UserDoc[] = [
+      {
+        username: "admin",
+        fullName: "Admin",
+        role: "admin",
+        department: "Administration",
+        readOnly: false,
+        active: true,
+        canDeleteCompletePdi: true,
+        passwordHash: hashPassword("admin123"),
+        createdAt: now,
+        updatedAt: now,
+      },
+      {
+        username: "dimuthu",
+        fullName: "Dimuthu",
+        role: "fgs",
+        department: "FGS",
+        readOnly: false,
+        active: true,
+        passwordHash: hashPassword("dimuthu123"),
+        createdAt: now,
+        updatedAt: now,
+      },
+      {
+        username: "avishka",
+        fullName: "Avishka",
+        role: "planning",
+        department: "Planning",
+        readOnly: false,
+        active: true,
+        passwordHash: hashPassword("avishka123"),
+        createdAt: now,
+        updatedAt: now,
+      },
+      {
+        username: "dhammika",
+        fullName: "Dhammika",
+        role: "both",
+        department: "FGS & Planning",
+        readOnly: true,
+        active: true,
+        canDeleteCompletePdi: true,
+        passwordHash: hashPassword("dhammika123"),
+        createdAt: now,
+        updatedAt: now,
+      },
+      {
+        username: "perera",
+        fullName: "Perera",
+        role: "fgs",
+        department: "FGS",
+        readOnly: false,
+        active: true,
+        allowedTabs: PERERA_FGS_TABS,
+        passwordHash: hashPassword("perera123"),
+        createdAt: now,
+        updatedAt: now,
+      },
+      {
+        username: "akila",
+        fullName: "Akila",
+        role: "fgs",
+        department: "FGS - GT & PDI",
+        readOnly: false,
+        active: true,
+        allowedTabs: AKILA_FGS_TABS,
+        passwordHash: hashPassword("akila123"),
+        createdAt: now,
+        updatedAt: now,
+      },
+    ];
+
+    await usersCol.insertMany(defaults, { ordered: false });
+    await db
+      .collection("app_flags")
+      .updateOne(
+        { _id: "seed_fgs_split_users_v1" as unknown as never },
+        { $set: { seededAt: now } },
+        { upsert: true }
+      )
+      .catch(() => {});
+    fgsSplitSeedChecked = true;
+    return;
+  }
+
+  if (fgsSplitSeedChecked) return;
+
+  const flagsCol = db.collection("app_flags");
+  const flag = await flagsCol.findOne({
+    _id: "seed_fgs_split_users_v1" as unknown as never,
+  });
+  if (!flag) {
+    const splitUsers: UserDoc[] = [
+      {
+        username: "perera",
+        fullName: "Perera",
+        role: "fgs",
+        department: "FGS",
+        readOnly: false,
+        active: true,
+        allowedTabs: PERERA_FGS_TABS,
+        passwordHash: hashPassword("perera123"),
+        createdAt: now,
+        updatedAt: now,
+      },
+      {
+        username: "akila",
+        fullName: "Akila",
+        role: "fgs",
+        department: "FGS - GT & PDI",
+        readOnly: false,
+        active: true,
+        allowedTabs: AKILA_FGS_TABS,
+        passwordHash: hashPassword("akila123"),
+        createdAt: now,
+        updatedAt: now,
+      },
+    ];
+
+    for (const u of splitUsers) {
+      const exists = await usersCol.findOne({ username: u.username });
+      if (!exists) {
+        await usersCol.insertOne(u);
+      }
+    }
+    await usersCol.updateOne(
+      { username: "dhammika" },
+      { $set: { canDeleteCompletePdi: true } }
+    );
+    await flagsCol.updateOne(
+      { _id: "seed_fgs_split_users_v1" as unknown as never },
+      { $set: { seededAt: now } },
+      { upsert: true }
+    );
+  }
+  fgsSplitSeedChecked = true;
 }
 
 export function createSessionToken(username: string): string {

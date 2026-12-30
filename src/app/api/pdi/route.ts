@@ -5,6 +5,7 @@ import {
   extractPid2FromBarcode,
   getFgsCountsByOrderAndPid,
   parseBarcodeInput,
+  reallocateAllScans,
 } from "@/lib/fgsAllocator";
 import { getSessionUser } from "@/lib/auth";
 import { extractBarcodeParts, PdiScanRecord } from "@/lib/pdiHelpers";
@@ -20,11 +21,15 @@ export interface PdiScanOutcome {
   message: string;
 }
 
+let pdiIndexesReady = false;
+
 async function ensurePdiIndexes() {
+  if (pdiIndexesReady) return;
   const db = await getDb();
   const col = db.collection("pdi_scans");
   await col.createIndex({ barcode: 1 }, { unique: true }).catch(() => {});
   await col.createIndex({ orderCol: 1, pid2: 1 }).catch(() => {});
+  pdiIndexesReady = true;
 }
 
 export async function GET(req: NextRequest) {
@@ -33,7 +38,7 @@ export async function GET(req: NextRequest) {
     if (!session) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
-    if (!session.permissions.canViewFgs) {
+    if (!session.permissions.canViewReadyPdi) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
@@ -147,7 +152,7 @@ export async function POST(req: NextRequest) {
     if (!session) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
-    if (!session.permissions.canEditFgs) {
+    if (!session.permissions.canViewReadyPdi || !session.permissions.canEditFgs) {
       return NextResponse.json(
         { error: "Read-only access: PDI scanning is disabled for your account." },
         { status: 403 }
@@ -343,12 +348,6 @@ export async function DELETE(req: NextRequest) {
     if (!session) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
-    if (!session.permissions.canEditFgs) {
-      return NextResponse.json(
-        { error: "Read-only access: delete is disabled for your account." },
-        { status: 403 }
-      );
-    }
 
     const body = await req.json().catch(() => ({}));
     const barcode =
@@ -358,9 +357,138 @@ export async function DELETE(req: NextRequest) {
     const pid2 =
       typeof body?.pid2 === "string" ? body.pid2.trim().toUpperCase() : "";
     const clearOrder = Boolean(body?.clearOrder);
+    const removeComplete = Boolean(body?.removeComplete);
 
     const db = await getDb();
     const pdiCol = db.collection("pdi_scans");
+
+    // Admin & Mr. Dhammika: delete completed PDI order or PID2 and purge those barcodes everywhere
+    if (removeComplete) {
+      if (!session.permissions.canDeleteCompletePdi) {
+        return NextResponse.json(
+          {
+            error:
+              "Only Admin and Mr. Dhammika can delete completed PDI items and purge barcodes.",
+          },
+          { status: 403 }
+        );
+      }
+      if (!orderCol) {
+        return NextResponse.json(
+          { error: "orderCol is required to remove completed PDI." },
+          { status: 400 }
+        );
+      }
+
+      const orderDoc = (await db
+        .collection("orders")
+        .findOne({ colLetter: orderCol }, { projection: { _id: 0 } })) as unknown as LiveOrder | null;
+
+      if (!orderDoc) {
+        return NextResponse.json(
+          { error: `Order (${orderCol}) not found.` },
+          { status: 404 }
+        );
+      }
+
+      let barcodesToPurge: string[] = [];
+
+      if (pid2) {
+        const targetItem = orderDoc.items.find(
+          (it) => it.pid2.trim().toUpperCase() === pid2
+        );
+        if (!targetItem) {
+          return NextResponse.json(
+            { error: `PID2 ${pid2} not found in this order.` },
+            { status: 404 }
+          );
+        }
+        const pidScans = await pdiCol
+          .find({ orderCol, pid2 }, { projection: { _id: 0, barcode: 1 } })
+          .toArray();
+        if (targetItem.qty <= 0 || pidScans.length < targetItem.qty) {
+          return NextResponse.json(
+            {
+              error: `${pid2} is not COMPLETE (${pidScans.length}/${targetItem.qty}). Only COMPLETE items can be purged.`,
+            },
+            { status: 400 }
+          );
+        }
+        barcodesToPurge = pidScans
+          .map((s) => String(s.barcode || "").trim().toUpperCase())
+          .filter(Boolean);
+      } else {
+        const orderScans = await pdiCol
+          .find({ orderCol }, { projection: { _id: 0, barcode: 1, pid2: 1 } })
+          .toArray();
+        const countsByPid = new Map<string, number>();
+        for (const s of orderScans) {
+          const k = String(s.pid2 || "").trim().toUpperCase();
+          countsByPid.set(k, (countsByPid.get(k) || 0) + 1);
+        }
+        const isOrderComplete =
+          orderDoc.items.length > 0 &&
+          orderDoc.items.every(
+            (it) =>
+              it.qty <= 0 ||
+              (countsByPid.get(it.pid2.trim().toUpperCase()) || 0) >= it.qty
+          ) &&
+          orderScans.length > 0;
+
+        if (!isOrderComplete) {
+          return NextResponse.json(
+            {
+              error:
+                "This order is not COMPLETE in READY TO PDI. Only COMPLETE orders can be deleted and purged.",
+            },
+            { status: 400 }
+          );
+        }
+        barcodesToPurge = orderScans
+          .map((s) => String(s.barcode || "").trim().toUpperCase())
+          .filter(Boolean);
+      }
+
+      if (barcodesToPurge.length === 0) {
+        return NextResponse.json(
+          { error: "No barcodes found to purge." },
+          { status: 400 }
+        );
+      }
+
+      const [pdiDel, fgsDel, locDel, gtDel, outDel] = await Promise.all([
+        pdiCol.deleteMany({ barcode: { $in: barcodesToPurge } }),
+        db.collection("fgs_scans").deleteMany({ barcode: { $in: barcodesToPurge } }),
+        db
+          .collection("fgs_locations")
+          .deleteMany({ barcode: { $in: barcodesToPurge } }),
+        db.collection("gt_scans").deleteMany({ barcode: { $in: barcodesToPurge } }),
+        db.collection("out_scans").deleteMany({ barcode: { $in: barcodesToPurge } }),
+      ]);
+
+      if (fgsDel.deletedCount > 0) {
+        await reallocateAllScans(db);
+      }
+
+      return NextResponse.json({
+        ok: true,
+        purgedBarcodesCount: barcodesToPurge.length,
+        deletedByCollection: {
+          pdi: pdiDel.deletedCount,
+          fgs: fgsDel.deletedCount,
+          location: locDel.deletedCount,
+          gt: gtDel.deletedCount,
+          out: outDel.deletedCount,
+        },
+      });
+    }
+
+    if (!session.permissions.canViewReadyPdi || !session.permissions.canEditFgs) {
+      return NextResponse.json(
+        { error: "Read-only access: delete is disabled for your account." },
+        { status: 403 }
+      );
+    }
 
     if (barcode) {
       const res = await pdiCol.deleteOne({ barcode });

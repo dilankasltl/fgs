@@ -3,6 +3,16 @@
 import React, { useState } from "react";
 import { Lock, User, LogIn, AlertCircle, Sun, Moon } from "lucide-react";
 
+export type FgsTabKey =
+  | "balance"
+  | "orders"
+  | "fgs"
+  | "location"
+  | "timeline"
+  | "out"
+  | "gt_merge"
+  | "ready_pdi";
+
 export interface ClientUser {
   username: string;
   fullName: string;
@@ -10,12 +20,22 @@ export interface ClientUser {
   department: string;
   readOnly: boolean;
   active: boolean;
+  allowedTabs?: FgsTabKey[];
+  canDeleteCompletePdi?: boolean;
 }
 
 export interface ClientPermissions {
   canViewBalance: boolean;
   canViewFgs: boolean;
+  canViewOrders: boolean;
+  canViewFgsTab: boolean;
+  canViewLocation: boolean;
+  canViewTimeline: boolean;
+  canViewOut: boolean;
+  canViewGtMerge: boolean;
+  canViewReadyPdi: boolean;
   canEditFgs: boolean;
+  canDeleteCompletePdi: boolean;
   canViewPlanning: boolean;
   canEditPlanning: boolean;
   canSync: boolean;

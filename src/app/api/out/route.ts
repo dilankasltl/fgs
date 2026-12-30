@@ -32,7 +32,7 @@ export async function GET(req: NextRequest) {
     if (!session) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
-    if (!session.permissions.canViewFgs) {
+    if (!session.permissions.canViewOut) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
@@ -115,7 +115,7 @@ export async function POST(req: NextRequest) {
     if (!session) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
-    if (!session.permissions.canEditFgs) {
+    if (!session.permissions.canViewOut || !session.permissions.canEditFgs) {
       return NextResponse.json(
         { error: "Read-only access: OUT scanning is disabled for your account." },
         { status: 403 }
@@ -240,7 +240,7 @@ export async function DELETE(req: NextRequest) {
     if (!session) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
-    if (!session.permissions.canEditFgs) {
+    if (!session.permissions.canViewOut || !session.permissions.canEditFgs) {
       return NextResponse.json(
         { error: "Read-only access: deleting OUT scans is disabled for your account." },
         { status: 403 }

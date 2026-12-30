@@ -74,6 +74,7 @@ interface PdiScanOutcome {
 
 interface ReadyToPdiTabProps {
   readOnly?: boolean;
+  canDeleteCompletePdi?: boolean;
   refreshKey?: number;
   onPdiChanged?: () => void;
 }
@@ -104,6 +105,7 @@ function formatSriLankaTime(iso: string): string {
 
 export default function ReadyToPdiTab({
   readOnly = false,
+  canDeleteCompletePdi = false,
   refreshKey,
   onPdiChanged,
 }: ReadyToPdiTabProps) {
@@ -133,7 +135,9 @@ export default function ReadyToPdiTab({
   const [submitting, setSubmitting] = useState(false);
   const [loading, setLoading] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [purging, setPurging] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [outcomes, setOutcomes] = useState<PdiScanOutcome[]>([]);
 
   const singleInputRef = useRef<HTMLInputElement>(null);
@@ -297,6 +301,7 @@ export default function ReadyToPdiTab({
     if (!selectedOrder || !selectedPid2 || !payload.trim()) return;
     setSubmitting(true);
     setErrorMsg(null);
+    setStatusMsg(null);
     try {
       const res = await fetch("/api/pdi", {
         method: "POST",
@@ -379,6 +384,55 @@ export default function ReadyToPdiTab({
       onPdiChanged?.();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Clear failed");
+    }
+  }
+
+  async function handleRemoveCompletePurge(targetPid2?: string) {
+    if (!canDeleteCompletePdi || !selectedOrder) return;
+    const label = targetPid2
+      ? `COMPLETE PID2 "${targetPid2}" in "${selectedOrder.orderName}"`
+      : `COMPLETE order "${selectedOrder.orderName}"`;
+    if (
+      !window.confirm(
+        `Delete ${label} from READY TO PDI AND permanently remove all its barcodes from FGS, LOCATION, GT MERGE, and OUT across the entire system?`
+      )
+    ) {
+      return;
+    }
+
+    setPurging(true);
+    setErrorMsg(null);
+    setStatusMsg(null);
+    try {
+      const res = await fetch("/api/pdi", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          orderCol: selectedOrder.colLetter,
+          ...(targetPid2 ? { pid2: targetPid2 } : {}),
+          removeComplete: true,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || "Failed to purge completed PDI barcodes");
+      }
+
+      const d = data.deletedByCollection || {};
+      setOutcomes([]);
+      setStatusMsg(
+        `Removed ${data.purgedBarcodesCount || 0} completed PDI barcode(s) across system (PDI: ${
+          d.pdi || 0
+        }, FGS: ${d.fgs || 0}, Location: ${d.location || 0}, GT: ${
+          d.gt || 0
+        }, OUT: ${d.out || 0}).`
+      );
+      await loadPdiData(selectedOrder.colLetter);
+      onPdiChanged?.();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Purge failed");
+    } finally {
+      setPurging(false);
     }
   }
 
@@ -495,6 +549,13 @@ export default function ReadyToPdiTab({
         <div className="flex items-center gap-2 rounded-xl border border-red-200 dark:border-red-800/60 bg-red-50 dark:bg-red-950/40 px-4 py-2.5 text-xs font-medium text-red-700 dark:text-red-300">
           <XCircle className="h-4 w-4 shrink-0" />
           <span>{errorMsg}</span>
+        </div>
+      )}
+
+      {statusMsg && (
+        <div className="flex items-center gap-2 rounded-xl border border-emerald-200 dark:border-emerald-800/60 bg-emerald-50 dark:bg-emerald-950/40 px-4 py-2.5 text-xs font-medium text-emerald-800 dark:text-emerald-200">
+          <CheckCircle2 className="h-4 w-4 shrink-0" />
+          <span>{statusMsg}</span>
         </div>
       )}
 
@@ -675,6 +736,22 @@ export default function ReadyToPdiTab({
                         : "Download PID Excel (.xlsx)"}
                     </button>
 
+                    {canDeleteCompletePdi &&
+                      selectedOrder.isComplete &&
+                      selectedOrder.pdiTotal > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveCompletePurge()}
+                          disabled={purging}
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-3.5 py-2 text-xs font-bold text-white shadow-sm hover:bg-rose-500 disabled:opacity-60 cursor-pointer transition-colors"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          {purging
+                            ? "Removing..."
+                            : "Delete Complete & Purge Barcodes"}
+                        </button>
+                      )}
+
                     {!readOnly && selectedOrder.pdiTotal > 0 && (
                       <button
                         type="button"
@@ -821,16 +898,35 @@ export default function ReadyToPdiTab({
                               {fmtNum(rem)}
                             </td>
                             <td className="px-3 py-2.5 text-center whitespace-nowrap">
-                              {done ? (
-                                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 dark:bg-emerald-950 px-2 py-0.5 text-[10px] font-extrabold text-emerald-700 dark:text-emerald-300">
-                                  <CheckCircle2 className="h-3 w-3" />
-                                  COMPLETE
-                                </span>
-                              ) : (
-                                <span className="inline-flex rounded-full bg-slate-100 dark:bg-slate-800 px-2 py-0.5 text-[10px] font-semibold text-slate-600 dark:text-slate-300">
-                                  PENDING
-                                </span>
-                              )}
+                              <div className="inline-flex items-center gap-1.5">
+                                {done ? (
+                                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 dark:bg-emerald-950 px-2 py-0.5 text-[10px] font-extrabold text-emerald-700 dark:text-emerald-300">
+                                    <CheckCircle2 className="h-3 w-3" />
+                                    COMPLETE
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex rounded-full bg-slate-100 dark:bg-slate-800 px-2 py-0.5 text-[10px] font-semibold text-slate-600 dark:text-slate-300">
+                                    PENDING
+                                  </span>
+                                )}
+                                {canDeleteCompletePdi &&
+                                  done &&
+                                  item.pdiCount > 0 && (
+                                    <button
+                                      type="button"
+                                      disabled={purging}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        handleRemoveCompletePurge(item.pid2);
+                                      }}
+                                      title={`Delete completed ${item.pid2} and purge barcodes from all tabs`}
+                                      className="inline-flex items-center gap-1 rounded-md bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold text-white hover:bg-rose-500 disabled:opacity-50 cursor-pointer"
+                                    >
+                                      <Trash2 className="h-3 w-3" />
+                                      Remove
+                                    </button>
+                                  )}
+                              </div>
                             </td>
                           </tr>
                         );

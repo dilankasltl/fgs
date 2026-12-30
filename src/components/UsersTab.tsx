@@ -13,7 +13,22 @@ import {
   Save,
   X,
 } from "lucide-react";
-import type { ClientUser } from "./LoginScreen";
+import type { ClientUser, FgsTabKey } from "./LoginScreen";
+
+const FGS_TAB_OPTIONS: Array<{ key: FgsTabKey; label: string }> = [
+  { key: "balance", label: "Order Balance" },
+  { key: "orders", label: "Order Names" },
+  { key: "fgs", label: "FGS" },
+  { key: "location", label: "LOCATION" },
+  { key: "timeline", label: "TIME LINE" },
+  { key: "out", label: "OUT" },
+  { key: "gt_merge", label: "STOCK MERGE WITH GT" },
+  { key: "ready_pdi", label: "READY TO PDI" },
+];
+
+const ALL_FGS_TAB_KEYS: FgsTabKey[] = FGS_TAB_OPTIONS.map((t) => t.key);
+const PERERA_PRESET: FgsTabKey[] = ["balance", "orders", "fgs", "location"];
+const AKILA_PRESET: FgsTabKey[] = ["balance", "orders", "gt_merge", "ready_pdi"];
 
 interface UserRecord extends ClientUser {
   createdAt: string;
@@ -55,6 +70,9 @@ export default function UsersTab({ currentUsername }: UsersTabProps) {
   const [newRole, setNewRole] = useState<ClientUser["role"]>("fgs");
   const [newDepartment, setNewDepartment] = useState("FGS");
   const [newReadOnly, setNewReadOnly] = useState(false);
+  const [newAllowedTabs, setNewAllowedTabs] =
+    useState<FgsTabKey[]>(ALL_FGS_TAB_KEYS);
+  const [newCanDeleteCompletePdi, setNewCanDeleteCompletePdi] = useState(false);
   const [creating, setCreating] = useState(false);
 
   // Edit user state
@@ -63,6 +81,10 @@ export default function UsersTab({ currentUsername }: UsersTabProps) {
   const [editRole, setEditRole] = useState<ClientUser["role"]>("fgs");
   const [editDepartment, setEditDepartment] = useState("");
   const [editReadOnly, setEditReadOnly] = useState(false);
+  const [editAllowedTabs, setEditAllowedTabs] =
+    useState<FgsTabKey[]>(ALL_FGS_TAB_KEYS);
+  const [editCanDeleteCompletePdi, setEditCanDeleteCompletePdi] =
+    useState(false);
   const [editActive, setEditActive] = useState(true);
   const [editPassword, setEditPassword] = useState("");
   const [savingEdit, setSavingEdit] = useState(false);
@@ -93,16 +115,28 @@ export default function UsersTab({ currentUsername }: UsersTabProps) {
     if (r === "admin") {
       setNewDepartment("Administration");
       setNewReadOnly(false);
+      setNewCanDeleteCompletePdi(true);
     } else if (r === "fgs") {
       setNewDepartment("FGS");
       setNewReadOnly(false);
+      setNewCanDeleteCompletePdi(false);
     } else if (r === "planning") {
       setNewDepartment("Planning");
       setNewReadOnly(false);
+      setNewCanDeleteCompletePdi(false);
     } else {
       setNewDepartment("FGS & Planning");
       setNewReadOnly(true);
+      setNewCanDeleteCompletePdi(false);
     }
+  }
+
+  function toggleTab(list: FgsTabKey[], key: FgsTabKey): FgsTabKey[] {
+    if (list.includes(key)) {
+      const next = list.filter((k) => k !== key);
+      return next.length > 0 ? next : list;
+    }
+    return [...list, key];
   }
 
   async function handleCreateUser(e: React.FormEvent) {
@@ -120,6 +154,15 @@ export default function UsersTab({ currentUsername }: UsersTabProps) {
           role: newRole,
           department: newDepartment.trim(),
           readOnly: newReadOnly,
+          ...(newRole === "fgs" || newRole === "both"
+            ? {
+                allowedTabs:
+                  newAllowedTabs.length < ALL_FGS_TAB_KEYS.length
+                    ? newAllowedTabs
+                    : undefined,
+                canDeleteCompletePdi: newCanDeleteCompletePdi,
+              }
+            : {}),
         }),
       });
       const data = await res.json();
@@ -149,6 +192,16 @@ export default function UsersTab({ currentUsername }: UsersTabProps) {
     setEditRole(u.role);
     setEditDepartment(u.department);
     setEditReadOnly(u.readOnly);
+    setEditAllowedTabs(
+      u.allowedTabs && u.allowedTabs.length > 0
+        ? u.allowedTabs
+        : ALL_FGS_TAB_KEYS
+    );
+    setEditCanDeleteCompletePdi(
+      u.role === "admin" ||
+        u.username.toLowerCase() === "dhammika" ||
+        Boolean(u.canDeleteCompletePdi)
+    );
     setEditActive(u.active);
     setEditPassword("");
   }
@@ -167,6 +220,12 @@ export default function UsersTab({ currentUsername }: UsersTabProps) {
           department: editDepartment.trim(),
           readOnly: editReadOnly,
           active: editActive,
+          ...(editRole === "fgs" || editRole === "both"
+            ? {
+                allowedTabs: editAllowedTabs,
+                canDeleteCompletePdi: editCanDeleteCompletePdi,
+              }
+            : {}),
           password: editPassword.trim() || undefined,
         }),
       });
@@ -333,6 +392,68 @@ export default function UsersTab({ currentUsername }: UsersTabProps) {
             <UserPlus className="h-3.5 w-3.5" />
             {creating ? "Adding..." : "Add User"}
           </button>
+
+          {(newRole === "fgs" || newRole === "both") && (
+            <div className="sm:col-span-2 lg:col-span-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-3 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] font-bold text-slate-700 dark:text-slate-300">
+                  Allowed FGS Tabs:
+                </span>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setNewAllowedTabs(ALL_FGS_TAB_KEYS)}
+                    className="rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-0.5 text-[10px] font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 cursor-pointer"
+                  >
+                    All FGS Tabs
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setNewAllowedTabs(PERERA_PRESET)}
+                    className="rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300 cursor-pointer"
+                  >
+                    Perera Preset (Balance, Orders, FGS, Location)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setNewAllowedTabs(AKILA_PRESET)}
+                    className="rounded-lg border border-cyan-200 dark:border-cyan-800 bg-cyan-50 dark:bg-cyan-950/50 px-2 py-0.5 text-[10px] font-semibold text-cyan-700 dark:text-cyan-300 cursor-pointer"
+                  >
+                    Akila Preset (Balance, Orders, GT Merge, Ready to PDI)
+                  </button>
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-3">
+                {FGS_TAB_OPTIONS.map((tab) => (
+                  <label
+                    key={tab.key}
+                    className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-700 dark:text-slate-300 cursor-pointer"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={newAllowedTabs.includes(tab.key)}
+                      onChange={() =>
+                        setNewAllowedTabs((prev) => toggleTab(prev, tab.key))
+                      }
+                      className="h-3.5 w-3.5 accent-indigo-600"
+                    />
+                    {tab.label}
+                  </label>
+                ))}
+              </div>
+              <div className="pt-1 border-t border-slate-200/70 dark:border-slate-800">
+                <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-rose-700 dark:text-rose-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={newCanDeleteCompletePdi}
+                    onChange={(e) => setNewCanDeleteCompletePdi(e.target.checked)}
+                    className="h-3.5 w-3.5 accent-rose-600"
+                  />
+                  Allow Removing Complete PDI Orders (Purge Barcodes Across System)
+                </label>
+              </div>
+            </div>
+          )}
         </form>
       </div>
 
@@ -442,27 +563,80 @@ export default function UsersTab({ currentUsername }: UsersTabProps) {
 
                       <td className="px-4 py-2.5">
                         {isEditing ? (
-                          <label className="inline-flex items-center gap-1.5 text-xs cursor-pointer">
-                            <input
-                              type="checkbox"
-                              checked={editReadOnly}
-                              disabled={editRole === "admin"}
-                              onChange={(e) =>
-                                setEditReadOnly(e.target.checked)
-                              }
-                              className="h-3.5 w-3.5 accent-indigo-600"
-                            />
-                            View Only
-                          </label>
-                        ) : u.readOnly ? (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 dark:bg-slate-800 px-2 py-0.5 text-[11px] font-medium text-slate-600 dark:text-slate-300">
-                            <Eye className="h-3 w-3" />
-                            View Only
-                          </span>
+                          <div className="space-y-2">
+                            <label className="inline-flex items-center gap-1.5 text-xs cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={editReadOnly}
+                                disabled={editRole === "admin"}
+                                onChange={(e) =>
+                                  setEditReadOnly(e.target.checked)
+                                }
+                                className="h-3.5 w-3.5 accent-indigo-600"
+                              />
+                              View Only
+                            </label>
+                            {(editRole === "fgs" || editRole === "both") && (
+                              <div className="space-y-1.5 rounded-lg border border-slate-200 dark:border-slate-700 p-2 bg-slate-50 dark:bg-slate-950/60">
+                                <div className="flex flex-wrap gap-2">
+                                  {FGS_TAB_OPTIONS.map((tab) => (
+                                    <label
+                                      key={tab.key}
+                                      className="inline-flex items-center gap-1 text-[10px] font-medium cursor-pointer"
+                                    >
+                                      <input
+                                        type="checkbox"
+                                        checked={editAllowedTabs.includes(tab.key)}
+                                        onChange={() =>
+                                          setEditAllowedTabs((prev) =>
+                                            toggleTab(prev, tab.key)
+                                          )
+                                        }
+                                        className="h-3 w-3 accent-indigo-600"
+                                      />
+                                      {tab.label}
+                                    </label>
+                                  ))}
+                                </div>
+                                <label className="inline-flex items-center gap-1 text-[10px] font-semibold text-rose-700 dark:text-rose-300 cursor-pointer">
+                                  <input
+                                    type="checkbox"
+                                    checked={editCanDeleteCompletePdi}
+                                    onChange={(e) =>
+                                      setEditCanDeleteCompletePdi(e.target.checked)
+                                    }
+                                    className="h-3 w-3 accent-rose-600"
+                                  />
+                                  Remove Complete PDI
+                                </label>
+                              </div>
+                            )}
+                          </div>
                         ) : (
-                          <span className="rounded-full bg-emerald-100 dark:bg-emerald-950/60 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
-                            Full Access
-                          </span>
+                          <div className="flex flex-wrap items-center gap-1">
+                            {u.readOnly ? (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 dark:bg-slate-800 px-2 py-0.5 text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                                <Eye className="h-3 w-3" />
+                                View Only
+                              </span>
+                            ) : (
+                              <span className="rounded-full bg-emerald-100 dark:bg-emerald-950/60 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+                                Full Access
+                              </span>
+                            )}
+                            {(u.role === "admin" ||
+                              u.username.toLowerCase() === "dhammika" ||
+                              u.canDeleteCompletePdi) && (
+                              <span className="rounded-full bg-rose-100 dark:bg-rose-950/70 px-2 py-0.5 text-[10px] font-semibold text-rose-700 dark:text-rose-300">
+                                PDI Purge
+                              </span>
+                            )}
+                            {u.allowedTabs && u.allowedTabs.length > 0 && (
+                              <span className="rounded-full bg-indigo-100 dark:bg-indigo-950/70 px-2 py-0.5 text-[10px] font-medium text-indigo-700 dark:text-indigo-300">
+                                {u.allowedTabs.length} Tabs
+                              </span>
+                            )}
+                          </div>
                         )}
                       </td>
 

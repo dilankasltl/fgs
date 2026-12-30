@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getDb } from "@/lib/mongodb";
 import {
+  ALL_FGS_TABS,
   ensureDefaultUsers,
+  FgsTabKey,
   getDefaultDepartment,
   getSessionUser,
   hashPassword,
@@ -13,6 +15,16 @@ import {
 export const dynamic = "force-dynamic";
 
 const VALID_ROLES: UserRole[] = ["admin", "fgs", "planning", "both"];
+const VALID_FGS_TAB_SET = new Set<string>(ALL_FGS_TABS);
+
+function sanitizeAllowedTabs(raw: unknown): FgsTabKey[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const cleaned = raw
+    .map((x) => String(x || "").trim())
+    .filter((x): x is FgsTabKey => VALID_FGS_TAB_SET.has(x));
+  const unique = Array.from(new Set(cleaned));
+  return unique.length > 0 ? unique : undefined;
+}
 
 function isValidRole(role: unknown): role is UserRole {
   return typeof role === "string" && VALID_ROLES.includes(role as UserRole);
@@ -62,6 +74,8 @@ export async function POST(req: NextRequest) {
     const role = body?.role;
     const department = String(body?.department || "").trim();
     const readOnly = Boolean(body?.readOnly);
+    const allowedTabs = sanitizeAllowedTabs(body?.allowedTabs);
+    const canDeleteCompletePdi = Boolean(body?.canDeleteCompletePdi);
 
     if (!username || !/^[a-z0-9._-]{2,32}$/.test(username)) {
       return NextResponse.json(
@@ -108,6 +122,8 @@ export async function POST(req: NextRequest) {
       department: department || getDefaultDepartment(role),
       readOnly,
       active: true,
+      ...(allowedTabs ? { allowedTabs } : {}),
+      ...(canDeleteCompletePdi ? { canDeleteCompletePdi: true } : {}),
       passwordHash: hashPassword(password),
       createdAt: now,
       updatedAt: now,
@@ -155,6 +171,7 @@ export async function PUT(req: NextRequest) {
     const updates: Partial<UserDoc> = {
       updatedAt: new Date().toISOString(),
     };
+    const unsetFields: Record<string, "" | 1> = {};
 
     if (typeof body?.fullName === "string" && body.fullName.trim()) {
       updates.fullName = body.fullName.trim();
@@ -177,6 +194,17 @@ export async function PUT(req: NextRequest) {
     if (typeof body?.readOnly === "boolean") {
       updates.readOnly = body.readOnly;
     }
+    if (body?.allowedTabs !== undefined) {
+      const cleanedTabs = sanitizeAllowedTabs(body.allowedTabs);
+      if (cleanedTabs && cleanedTabs.length < ALL_FGS_TABS.length) {
+        updates.allowedTabs = cleanedTabs;
+      } else {
+        unsetFields.allowedTabs = "";
+      }
+    }
+    if (typeof body?.canDeleteCompletePdi === "boolean") {
+      updates.canDeleteCompletePdi = body.canDeleteCompletePdi;
+    }
     if (typeof body?.active === "boolean") {
       if (username === session.user.username && !body.active) {
         return NextResponse.json(
@@ -196,7 +224,11 @@ export async function PUT(req: NextRequest) {
       updates.passwordHash = hashPassword(body.password.trim());
     }
 
-    await usersCol.updateOne({ username }, { $set: updates });
+    const updateQuery: Record<string, unknown> = { $set: updates };
+    if (Object.keys(unsetFields).length > 0) {
+      updateQuery.$unset = unsetFields;
+    }
+    await usersCol.updateOne({ username }, updateQuery);
     const updated = await usersCol.findOne({ username });
 
     return NextResponse.json({

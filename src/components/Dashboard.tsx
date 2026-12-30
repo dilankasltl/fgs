@@ -313,6 +313,8 @@ export default function Dashboard() {
     if (!currentUser || !permissions) return;
     if (permissions.canViewFgs) {
       fetchOrders();
+    }
+    if (permissions.canViewOut) {
       fetchOutBadge();
     }
   }, [currentUser, permissions, fetchOrders, fetchOutBadge]);
@@ -701,6 +703,7 @@ export default function Dashboard() {
 
           {/* Navigation Tabs */}
           <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-slate-200/70 dark:border-slate-800 pt-2.5">
+            {permissions.canViewBalance && (
             <button
               type="button"
               onClick={() => setActiveTab("balance")}
@@ -724,6 +727,7 @@ export default function Dashboard() {
                 </span>
               ) : null}
             </button>
+            )}
 
             {permissions.canViewPlanning && (
               <>
@@ -792,6 +796,7 @@ export default function Dashboard() {
 
             {permissions.canViewFgs && (
             <>
+            {permissions.canViewOrders && (
             <button
               type="button"
               onClick={() => setActiveTab("orders")}
@@ -815,7 +820,9 @@ export default function Dashboard() {
                 </span>
               )}
             </button>
+            )}
 
+            {permissions.canViewFgsTab && (
             <button
               type="button"
               onClick={() => setActiveTab("fgs")}
@@ -839,7 +846,9 @@ export default function Dashboard() {
                 </span>
               )}
             </button>
+            )}
 
+            {permissions.canViewLocation && (
             <button
               type="button"
               onClick={() => setActiveTab("location")}
@@ -852,7 +861,9 @@ export default function Dashboard() {
               <MapPin className="h-4 w-4" />
               LOCATION
             </button>
+            )}
 
+            {permissions.canViewTimeline && (
             <button
               type="button"
               onClick={() => setActiveTab("timeline")}
@@ -865,7 +876,9 @@ export default function Dashboard() {
               <Clock className="h-4 w-4" />
               TIME LINE
             </button>
+            )}
 
+            {permissions.canViewOut && (
             <button
               type="button"
               onClick={() => setActiveTab("out")}
@@ -894,7 +907,9 @@ export default function Dashboard() {
                 </span>
               )}
             </button>
+            )}
 
+            {permissions.canViewGtMerge && (
             <button
               type="button"
               onClick={() => setActiveTab("gt_merge")}
@@ -907,7 +922,9 @@ export default function Dashboard() {
               <GitMerge className="h-4 w-4" />
               STOCK MERGE WITH GT
             </button>
+            )}
 
+            {permissions.canViewReadyPdi && (
             <button
               type="button"
               onClick={() => setActiveTab("ready_pdi")}
@@ -920,6 +937,7 @@ export default function Dashboard() {
               <ClipboardCheck className="h-4 w-4" />
               READY TO PDI
             </button>
+            )}
             </>
             )}
 
@@ -1202,7 +1220,7 @@ export default function Dashboard() {
         )}
 
         {/* TAB 2: ORDER NAMES (LIVE MONTH) */}
-        {activeTab === "orders" && permissions.canViewFgs && (
+        {activeTab === "orders" && permissions.canViewOrders && (
           <section className="space-y-4">
             {ordersError && (
               <div className="flex items-center justify-between gap-3 rounded-2xl border border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-950/40 px-4 py-3 text-xs text-red-800 dark:text-red-200">
@@ -1617,24 +1635,24 @@ export default function Dashboard() {
         )}
 
         {/* TAB 3: FGS SCANNING */}
-        {activeTab === "fgs" && permissions.canViewFgs && (
+        {activeTab === "fgs" && permissions.canViewFgsTab && (
           <FgsTab
             refreshKey={syncVersion}
             readOnly={!permissions.canEditFgs}
             onFgsChanged={() => {
               fetchOrders();
-              fetchOutBadge();
+              if (permissions.canViewOut) fetchOutBadge();
             }}
           />
         )}
 
         {/* TAB 4: FGS LOCATION */}
-        {activeTab === "location" && permissions.canViewFgs && (
+        {activeTab === "location" && permissions.canViewLocation && (
           <LocationTab readOnly={!permissions.canEditFgs} />
         )}
 
         {/* TAB 5: STOCK MERGE WITH GT */}
-        {activeTab === "gt_merge" && permissions.canViewFgs && (
+        {activeTab === "gt_merge" && permissions.canViewGtMerge && (
           <GtMergeTab
             readOnly={!permissions.canEditFgs}
             onGtMerged={fetchOrders}
@@ -1642,10 +1660,12 @@ export default function Dashboard() {
         )}
 
         {/* TAB 5: TIME LINE */}
-        {activeTab === "timeline" && permissions.canViewFgs && <TimeLineTab />}
+        {activeTab === "timeline" && permissions.canViewTimeline && (
+          <TimeLineTab />
+        )}
 
         {/* TAB 5: OUT SCANNING */}
-        {activeTab === "out" && permissions.canViewFgs && (
+        {activeTab === "out" && permissions.canViewOut && (
           <OutTab
             readOnly={!permissions.canEditFgs}
             onOutChanged={fetchOutBadge}
@@ -1653,9 +1673,10 @@ export default function Dashboard() {
         )}
 
         {/* TAB: READY TO PDI */}
-        {activeTab === "ready_pdi" && permissions.canViewFgs && (
+        {activeTab === "ready_pdi" && permissions.canViewReadyPdi && (
           <ReadyToPdiTab
             readOnly={!permissions.canEditFgs}
+            canDeleteCompletePdi={permissions.canDeleteCompletePdi}
             refreshKey={syncVersion}
             onPdiChanged={fetchOrders}
           />
