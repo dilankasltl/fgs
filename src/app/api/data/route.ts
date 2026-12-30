@@ -2,24 +2,28 @@ import { NextRequest, NextResponse } from "next/server";
 import { getDb } from "@/lib/mongodb";
 import type { LiveOrder } from "@/lib/excelParser";
 import { getFgsCountsByOrderAndPid } from "@/lib/fgsAllocator";
+import { computeGtInspectionPending } from "@/lib/gtAllocator";
 import { getSessionUser } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
 
 function attachFgsToOrders(
   orders: LiveOrder[],
-  counts: { byOrderAndPid: Map<string, number>; byOrder: Map<string, number> }
+  counts: { byOrderAndPid: Map<string, number>; byOrder: Map<string, number> },
+  gtCounts?: { byOrderAndPid: Map<string, number>; byOrder: Map<string, number> }
 ) {
   return orders.map((order) => ({
     ...order,
     fgsTotal: counts.byOrder.get(order.colLetter) || 0,
-    items: order.items.map((item) => ({
-      ...item,
-      fgsCount:
-        counts.byOrderAndPid.get(
-          `${order.colLetter}::${item.pid2.trim().toUpperCase()}`
-        ) || 0,
-    })),
+    inspectionPendingTotal: gtCounts?.byOrder.get(order.colLetter) || 0,
+    items: order.items.map((item) => {
+      const key = `${order.colLetter}::${item.pid2.trim().toUpperCase()}`;
+      return {
+        ...item,
+        fgsCount: counts.byOrderAndPid.get(key) || 0,
+        inspectionPendingCount: gtCounts?.byOrderAndPid.get(key) || 0,
+      };
+    }),
   }));
 }
 
@@ -50,9 +54,11 @@ export async function GET(req: NextRequest) {
           .toArray(),
         getFgsCountsByOrderAndPid(db),
       ]);
+      const typedOrders = orders as unknown as LiveOrder[];
+      const gtResult = await computeGtInspectionPending(db, typedOrders, counts);
       return NextResponse.json({
         meta,
-        orders: attachFgsToOrders(orders as unknown as LiveOrder[], counts),
+        orders: attachFgsToOrders(typedOrders, counts, gtResult),
       });
     }
 
@@ -124,9 +130,16 @@ export async function GET(req: NextRequest) {
         .toArray(),
     ]);
 
+    const typedDefaultOrders = orders as unknown as LiveOrder[];
+    const gtDefaultResult = await computeGtInspectionPending(
+      db,
+      typedDefaultOrders,
+      counts
+    );
+
     return NextResponse.json({
       meta,
-      orders: attachFgsToOrders(orders as unknown as LiveOrder[], counts),
+      orders: attachFgsToOrders(typedDefaultOrders, counts, gtDefaultResult),
       tyres,
       totalTyresCount,
     });

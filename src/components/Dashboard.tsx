@@ -28,9 +28,11 @@ import {
   CalendarClock,
   Activity,
   MapPin,
+  GitMerge,
 } from "lucide-react";
 import FgsTab from "@/components/FgsTab";
 import LocationTab from "@/components/LocationTab";
+import GtMergeTab from "@/components/GtMergeTab";
 import TimeLineTab from "@/components/TimeLineTab";
 import OutTab from "@/components/OutTab";
 import MouldCapacityTab from "@/components/MouldCapacityTab";
@@ -66,6 +68,7 @@ interface TyreRow {
 interface OrderItem extends TyreRow {
   qty: number;
   fgsCount?: number;
+  inspectionPendingCount?: number;
 }
 
 interface LiveOrder {
@@ -78,6 +81,7 @@ interface LiveOrder {
   itemCount: number;
   totalItemQty: number;
   fgsTotal?: number;
+  inspectionPendingTotal?: number;
   items: OrderItem[];
 }
 
@@ -123,6 +127,7 @@ export default function Dashboard() {
     | "orders"
     | "fgs"
     | "location"
+    | "gt_merge"
     | "timeline"
     | "out"
     | "users"
@@ -886,6 +891,19 @@ export default function Dashboard() {
                 </span>
               )}
             </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab("gt_merge")}
+              className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition-all cursor-pointer ${
+                activeTab === "gt_merge"
+                  ? "bg-gradient-to-r from-purple-600 to-indigo-600 text-white shadow-sm"
+                  : "text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white"
+              }`}
+            >
+              <GitMerge className="h-4 w-4" />
+              STOCK MERGE WITH GT
+            </button>
             </>
             )}
 
@@ -1426,6 +1444,14 @@ export default function Dashboard() {
                               )}
                             </div>
                           </div>
+                          <div className="rounded-xl border border-violet-200 dark:border-violet-800/60 bg-violet-50 dark:bg-violet-950/50 px-3 py-1.5 text-right">
+                            <div className="text-[10px] uppercase text-violet-700 dark:text-violet-300 font-semibold">
+                              Insp. Pending
+                            </div>
+                            <div className="text-sm font-extrabold text-violet-800 dark:text-violet-200 tabular-nums">
+                              {fmtNum(selectedOrder.inspectionPendingTotal || 0)}
+                            </div>
+                          </div>
                           <button
                             type="button"
                             onClick={() => window.print()}
@@ -1472,6 +1498,9 @@ export default function Dashboard() {
                             <th className="px-3 py-2.5 font-bold text-right whitespace-nowrap bg-cyan-100/90 dark:bg-cyan-950/80 text-cyan-900 dark:text-cyan-200 border-r border-cyan-200/70 dark:border-cyan-900/50">
                               Available Stock
                             </th>
+                            <th className="px-3 py-2.5 font-bold text-right whitespace-nowrap bg-violet-100/90 dark:bg-violet-950/80 text-violet-900 dark:text-violet-200 border-r border-violet-200/70 dark:border-violet-900/50">
+                              Inspection Pending
+                            </th>
                             <th className="px-3 py-2.5 font-semibold text-center whitespace-nowrap">
                               LEFT
                             </th>
@@ -1493,7 +1522,7 @@ export default function Dashboard() {
                           {filteredOrderItems.length === 0 ? (
                             <tr>
                               <td
-                                colSpan={11}
+                                colSpan={12}
                                 className="px-4 py-10 text-center text-slate-500 dark:text-slate-400"
                               >
                                 No tyre items with values for this filter.
@@ -1532,6 +1561,11 @@ export default function Dashboard() {
                                   <td className="px-3 py-2.5 text-right tabular-nums bg-cyan-50/80 dark:bg-cyan-950/40 border-r border-cyan-100 dark:border-cyan-900/30">
                                     <span className="inline-block rounded-md bg-cyan-600/15 dark:bg-cyan-500/20 px-2 py-0.5 font-extrabold text-cyan-800 dark:text-cyan-300">
                                       {fmtNum(item.availableStock)}
+                                    </span>
+                                  </td>
+                                  <td className="px-3 py-2.5 text-right tabular-nums bg-violet-50/80 dark:bg-violet-950/40 border-r border-violet-100 dark:border-violet-900/30">
+                                    <span className="inline-block rounded-md bg-violet-600/15 dark:bg-violet-500/20 px-2 py-0.5 font-extrabold text-violet-800 dark:text-violet-300">
+                                      {fmtNum(item.inspectionPendingCount || 0)}
                                     </span>
                                   </td>
                                   <td className="px-3 py-2.5 text-center whitespace-nowrap">
@@ -1578,6 +1612,14 @@ export default function Dashboard() {
         {/* TAB 4: FGS LOCATION */}
         {activeTab === "location" && permissions.canViewFgs && (
           <LocationTab readOnly={!permissions.canEditFgs} />
+        )}
+
+        {/* TAB 5: STOCK MERGE WITH GT */}
+        {activeTab === "gt_merge" && permissions.canViewFgs && (
+          <GtMergeTab
+            readOnly={!permissions.canEditFgs}
+            onGtMerged={fetchOrders}
+          />
         )}
 
         {/* TAB 5: TIME LINE */}
