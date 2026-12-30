@@ -999,99 +999,139 @@ export default function LivePlanTab({
         </div>
       </div>
 
-      {/* KPI Cards */}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
-        <div className="print-reset rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-sm flex items-center justify-between">
+      {/* Compact Top KPI Cards */}
+      <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-5">
+        <div className="print-reset rounded-xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 px-3.5 py-2.5 shadow-sm flex items-center justify-between">
           <div>
-            <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-              Press Lines / Presses
+            <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+              Lines / Presses
             </p>
-            <p className="mt-1 text-2xl font-bold text-slate-900 dark:text-white tabular-nums">
+            <p className="text-lg font-bold text-slate-900 dark:text-white tabular-nums">
               {summary.totalLines}{" "}
-              <span className="text-sm font-medium text-slate-400">
+              <span className="text-xs font-medium text-slate-400">
                 / {summary.totalPresses}
               </span>
             </p>
           </div>
-          <div className="h-9 w-9 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 flex items-center justify-center">
+          <div className="h-8 w-8 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 flex items-center justify-center">
             <Layers className="h-4 w-4" />
           </div>
         </div>
 
-        <div className="print-reset rounded-2xl border border-emerald-200/80 dark:border-emerald-900/50 bg-emerald-50/70 dark:bg-emerald-950/30 p-4 shadow-sm flex items-center justify-between">
+        <div className="print-reset rounded-xl border border-emerald-200/80 dark:border-emerald-900/50 bg-emerald-50/70 dark:bg-emerald-950/30 px-3.5 py-2.5 shadow-sm flex items-center justify-between">
           <div>
-            <p className="text-xs font-medium text-emerald-700 dark:text-emerald-300">
-              Live Running Moulds
+            <p className="text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+              Live / Changing
             </p>
-            <p className="mt-1 text-2xl font-bold text-emerald-800 dark:text-emerald-200 tabular-nums">
-              {fmtNum(summary.runningAssigned)}
+            <p className="text-lg font-bold text-emerald-800 dark:text-emerald-200 tabular-nums">
+              {fmtNum(summary.runningAssigned)}{" "}
+              <span className="text-xs font-bold text-amber-600 dark:text-amber-400">
+                / {fmtNum(summary.changingAssigned)} chg
+              </span>
             </p>
           </div>
-          <div className="h-9 w-9 rounded-xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
+          <div className="h-8 w-8 rounded-lg bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
             <CheckCircle2 className="h-4 w-4" />
           </div>
         </div>
 
-        <div className="print-reset rounded-2xl border border-amber-200/80 dark:border-amber-900/50 bg-amber-50/70 dark:bg-amber-950/30 p-4 shadow-sm flex items-center justify-between">
+        <div className="print-reset rounded-xl border border-amber-200/80 dark:border-amber-900/50 bg-amber-50/70 dark:bg-amber-950/30 px-3.5 py-2.5 shadow-sm flex items-center justify-between">
           <div>
-            <p className="text-xs font-medium text-amber-700 dark:text-amber-300">
-              Mould Changing
+            <p className="text-[11px] font-semibold text-amber-800 dark:text-amber-300">
+              Total DAY (Qty / Wt)
             </p>
-            <p className="mt-1 text-2xl font-bold text-amber-800 dark:text-amber-200 tabular-nums">
-              {fmtNum(summary.changingAssigned)}
+            <p className="text-base font-extrabold text-amber-900 dark:text-amber-100 tabular-nums">
+              {fmtNum(summary.dayPlanTyres)}{" "}
+              <span className="text-[11px] font-semibold">pcs</span>{" "}
+              <span className="text-slate-400">&middot;</span>{" "}
+              {fmtNum(summary.dayPlanWeight)}{" "}
+              <span className="text-[11px] font-semibold">kg</span>
             </p>
           </div>
-          <div className="h-9 w-9 rounded-xl bg-amber-500/15 text-amber-600 dark:text-amber-400 flex items-center justify-center">
-            <Clock className="h-4 w-4" />
+          <div className="h-8 w-8 rounded-lg bg-amber-500/15 text-amber-600 dark:text-amber-400 flex items-center justify-center">
+            <Sun className="h-4 w-4" />
           </div>
         </div>
 
-        <div className="print-reset rounded-2xl border border-indigo-200/80 dark:border-indigo-900/50 bg-indigo-50/70 dark:bg-indigo-950/30 p-4 shadow-sm flex items-center justify-between">
+        <div className="print-reset rounded-xl border border-violet-200/80 dark:border-violet-900/50 bg-violet-50/70 dark:bg-violet-950/30 px-3.5 py-2.5 shadow-sm flex items-center justify-between">
           <div>
-            <p className="text-xs font-medium text-indigo-700 dark:text-indigo-300">
-              Total Plan Tyres
+            <p className="text-[11px] font-semibold text-violet-800 dark:text-violet-300">
+              Total NIGHT (Qty / Wt)
             </p>
-            <p className="mt-1 text-2xl font-bold text-indigo-800 dark:text-indigo-200 tabular-nums">
-              {fmtNum(summary.totalPlanTyres)}
+            <p className="text-base font-extrabold text-violet-900 dark:text-violet-100 tabular-nums">
+              {fmtNum(summary.nightPlanTyres)}{" "}
+              <span className="text-[11px] font-semibold">pcs</span>{" "}
+              <span className="text-slate-400">&middot;</span>{" "}
+              {fmtNum(summary.nightPlanWeight)}{" "}
+              <span className="text-[11px] font-semibold">kg</span>
             </p>
-            <div className="mt-1 flex items-center gap-2 text-[10px] font-bold">
-              <span className="text-amber-700 dark:text-amber-300">
-                Day: {fmtNum(summary.dayPlanTyres)}
-              </span>
-              <span className="text-slate-400">&middot;</span>
-              <span className="text-violet-700 dark:text-violet-300">
-                Night: {fmtNum(summary.nightPlanTyres)}
-              </span>
-            </div>
           </div>
-          <div className="h-9 w-9 rounded-xl bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 flex items-center justify-center">
-            <Gauge className="h-4 w-4" />
+          <div className="h-8 w-8 rounded-lg bg-violet-500/15 text-violet-600 dark:text-violet-400 flex items-center justify-center">
+            <Moon className="h-4 w-4" />
           </div>
         </div>
 
-        <div className="print-reset rounded-2xl border border-cyan-200/80 dark:border-cyan-900/50 bg-cyan-50/70 dark:bg-cyan-950/30 p-4 shadow-sm flex items-center justify-between">
+        <div className="print-reset rounded-xl border border-cyan-200/80 dark:border-cyan-900/50 bg-cyan-50/70 dark:bg-cyan-950/30 px-3.5 py-2.5 shadow-sm flex items-center justify-between col-span-2 lg:col-span-1">
           <div>
-            <p className="text-xs font-medium text-cyan-700 dark:text-cyan-300">
-              Total Plan Weight (kg)
+            <p className="text-[11px] font-semibold text-cyan-800 dark:text-cyan-300">
+              GRAND TOTAL (Qty / Wt)
             </p>
-            <p className="mt-1 text-2xl font-bold text-cyan-800 dark:text-cyan-200 tabular-nums">
-              {fmtNum(summary.totalPlanWeight)}
+            <p className="text-base font-extrabold text-cyan-900 dark:text-cyan-100 tabular-nums">
+              {fmtNum(summary.totalPlanTyres)}{" "}
+              <span className="text-[11px] font-semibold">pcs</span>{" "}
+              <span className="text-slate-400">&middot;</span>{" "}
+              {fmtNum(summary.totalPlanWeight)}{" "}
+              <span className="text-[11px] font-semibold">kg</span>
             </p>
-            <div className="mt-1 flex items-center gap-2 text-[10px] font-bold">
-              <span className="text-amber-700 dark:text-amber-300">
-                Day: {fmtNum(summary.dayPlanWeight)}
-              </span>
-              <span className="text-slate-400">&middot;</span>
-              <span className="text-violet-700 dark:text-violet-300">
-                Night: {fmtNum(summary.nightPlanWeight)}
-              </span>
-            </div>
           </div>
-          <div className="h-9 w-9 rounded-xl bg-cyan-500/15 text-cyan-600 dark:text-cyan-400 flex items-center justify-center">
+          <div className="h-8 w-8 rounded-lg bg-cyan-500/15 text-cyan-600 dark:text-cyan-400 flex items-center justify-center">
             <Weight className="h-4 w-4" />
           </div>
         </div>
       </div>
+
+      {/* Compact Line-Wise Summary Table Strip */}
+      {lines.length > 0 && (
+        <div className="print-reset rounded-xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 py-2 shadow-sm">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400 mr-1">
+              Line Summary:
+            </span>
+            {lines.map((l) => {
+              const isSelected = selectedLineId === l.lineId;
+              return (
+                <button
+                  key={`sum-${l.lineId}`}
+                  type="button"
+                  onClick={() =>
+                    setSelectedLineId(isSelected ? "all" : l.lineId)
+                  }
+                  className={`inline-flex flex-wrap items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] transition-all cursor-pointer ${
+                    isSelected
+                      ? "border-indigo-500 bg-indigo-50 dark:bg-indigo-950/60"
+                      : "border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 hover:border-slate-300 dark:hover:border-slate-700"
+                  }`}
+                >
+                  <span className="font-extrabold text-slate-900 dark:text-white">
+                    {l.name}:
+                  </span>
+                  <span className="text-amber-700 dark:text-amber-300 font-bold tabular-nums">
+                    Day {fmtNum(l.dayPlanTyres)} / {fmtNum(l.dayPlanWeight)}kg
+                  </span>
+                  <span className="text-slate-300 dark:text-slate-700">|</span>
+                  <span className="text-violet-700 dark:text-violet-300 font-semibold tabular-nums">
+                    Night {fmtNum(l.nightPlanTyres)} / {fmtNum(l.nightPlanWeight)}kg
+                  </span>
+                  <span className="text-slate-300 dark:text-slate-700">|</span>
+                  <span className="text-cyan-800 dark:text-cyan-300 font-extrabold tabular-nums">
+                    Tot {fmtNum(l.totalPlanTyres)} / {fmtNum(l.totalPlanWeight)}kg
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Filter & Line Selector Bar */}
       <div className="no-print space-y-3 bg-white dark:bg-slate-900 p-3.5 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-sm">
