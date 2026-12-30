@@ -2,6 +2,7 @@ import yauzl from "yauzl";
 
 export interface TyreBalanceRow {
   rowNum: number;
+  pid?: string;
   pid2: string;
   tyreName: string;
   totalProdBalance: number;
@@ -364,6 +365,7 @@ export async function parseOrderBalanceBuffer(
   >();
   let headersFinalized = false;
 
+  let colPid = 0; // A
   let colPid2 = 1;
   let colTyreName = 6;
   let colTotalProd = 7;
@@ -405,6 +407,7 @@ export async function parseOrderBalanceBuffer(
     const row6 = headerRows.get(6) || new Map();
     const row7 = headerRows.get(7) || new Map();
 
+    colPid = findHeaderCol(row7, ["PID"], 0);
     colPid2 = findHeaderCol(row7, ["PID2"], 1);
     colTyreName = findHeaderCol(row7, ["Tyre name"], 6);
     colTotalProd = findHeaderCol(row7, ["Total production balance"], 7);
@@ -478,6 +481,7 @@ export async function parseOrderBalanceBuffer(
 
     const maxNeeded = Math.max(
       orderEndCol,
+      colPid,
       colPid2,
       colTyreName,
       colTotalProd,
@@ -493,6 +497,7 @@ export async function parseOrderBalanceBuffer(
     );
     maxScanCol = maxNeeded;
     const mask = new Uint8Array(maxNeeded + 1);
+    mask[colPid] = 1;
     mask[colPid2] = 1;
     mask[colTyreName] = 1;
     mask[colTotalProd] = 1;
@@ -527,9 +532,10 @@ export async function parseOrderBalanceBuffer(
       maxScanCol,
       neededColsMask
     );
+    const pid = toText(rowMap.get(colPid));
     const pid2 = toText(rowMap.get(colPid2));
     const tyreName = toText(rowMap.get(colTyreName));
-    if (!pid2 && !tyreName) return;
+    if (!pid && !pid2 && !tyreName) return;
 
     const rawCuring = toNumber(rowMap.get(colCuringTime));
     const curingTimeMinutes =
@@ -547,6 +553,7 @@ export async function parseOrderBalanceBuffer(
 
     const tyreRow: TyreBalanceRow = {
       rowNum,
+      pid,
       pid2,
       tyreName,
       totalProdBalance: toNumber(rowMap.get(colTotalProd)),

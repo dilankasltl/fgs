@@ -18,6 +18,7 @@ function sha256(val: unknown): string {
 
 function tyreEqual(a: TyreBalanceRow, b: TyreBalanceRow): boolean {
   return (
+    (a.pid || "") === (b.pid || "") &&
     a.pid2 === b.pid2 &&
     a.tyreName === b.tyreName &&
     a.totalProdBalance === b.totalProdBalance &&

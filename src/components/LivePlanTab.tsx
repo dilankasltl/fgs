@@ -328,11 +328,7 @@ function SlotLookupCells({
   function findByPidInput(raw: string): CatalogTyre | undefined {
     const u = raw.trim().toUpperCase();
     if (!u) return undefined;
-    return (
-      catalogByPid.get(u) ||
-      catalogByPid.get(`P-${u}`) ||
-      catalogByPid.get(u.replace(/^P-/i, ""))
-    );
+    return catalogByPid.get(u);
   }
 
   function handlePidChange(val: string) {
@@ -419,7 +415,7 @@ function SlotLookupCells({
             onKeyDown={(e) => {
               if (e.key === "Enter") (e.target as HTMLInputElement).blur();
             }}
-            placeholder="PID2"
+            placeholder="PID"
             className="w-24 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-1.5 py-1 font-mono text-[11px] font-semibold text-slate-900 dark:text-white placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none"
           />
           {slot.pid2 && (
@@ -595,9 +591,7 @@ export default function LivePlanTab({
     for (const item of catalog) {
       if (item.pid2) {
         const up = item.pid2.toUpperCase();
-        byPid.set(up, item);
-        const stripped = up.replace(/^P-/i, "");
-        if (stripped && !byPid.has(stripped)) byPid.set(stripped, item);
+        if (!byPid.has(up)) byPid.set(up, item);
       }
       if (item.tyreName) {
         const nameKey = item.tyreName.toUpperCase();
@@ -608,14 +602,11 @@ export default function LivePlanTab({
   }, [catalog]);
 
   const resolveSlotLocal = useCallback(
-    (pid2Raw: string): MouldSlotView => {
-      const trimmed = (pid2Raw || "").trim();
+    (pidRaw: string): MouldSlotView => {
+      const trimmed = (pidRaw || "").trim();
       if (!trimmed) return emptyMouldSlotView();
       const up = trimmed.toUpperCase();
-      const match =
-        catalogByPid.get(up) ||
-        catalogByPid.get(`P-${up}`) ||
-        catalogByPid.get(up.replace(/^P-/i, ""));
+      const match = catalogByPid.get(up);
       if (!match) {
         return {
           pid2: trimmed,
@@ -1142,7 +1133,7 @@ export default function LivePlanTab({
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search Press, PID2, Tyre name, or Line..."
+              placeholder="Search Press, PID, Tyre name, or Line..."
               className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 pl-9 pr-3 py-2 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:border-indigo-500 focus:bg-white dark:focus:bg-slate-900 focus:outline-none"
             />
           </div>
@@ -1446,7 +1437,7 @@ export default function LivePlanTab({
 
                     {/* LIVE RUNNING columns */}
                     <th className="px-2 py-2 font-bold whitespace-nowrap bg-emerald-50/70 dark:bg-emerald-950/40">
-                      PID2
+                      PID
                     </th>
                     <th className="px-2 py-2 font-bold whitespace-nowrap bg-emerald-50/70 dark:bg-emerald-950/40">
                       Tyre Name
@@ -1460,7 +1451,7 @@ export default function LivePlanTab({
 
                     {/* MOULD CHANGING columns */}
                     <th className="px-2 py-2 font-bold whitespace-nowrap bg-amber-50/70 dark:bg-amber-950/40">
-                      PID2
+                      PID
                     </th>
                     <th className="px-2 py-2 font-bold whitespace-nowrap bg-amber-50/70 dark:bg-amber-950/40">
                       Mould Change Tyre

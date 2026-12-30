@@ -206,10 +206,16 @@ export async function GET() {
       db
         .collection<TyreBalanceRow>("tyres")
         .find(
-          { pid2: { $nin: ["", null as unknown as string] } },
+          {
+            $or: [
+              { pid: { $nin: ["", null as unknown as string] } },
+              { pid2: { $nin: ["", null as unknown as string] } },
+            ],
+          },
           {
             projection: {
               _id: 0,
+              pid: 1,
               pid2: 1,
               tyreName: 1,
               totalProdBalance: 1,
@@ -226,31 +232,39 @@ export async function GET() {
     ]);
 
     const byPid = new Map<string, TyreBalanceRow>();
-    const byShortPid = new Map<string, TyreBalanceRow>();
+    const byFallbackPid2 = new Map<string, TyreBalanceRow>();
     const catalog = [];
     for (const t of tyres) {
-      const pidKey = (t.pid2 || "").trim().toUpperCase();
-      if (!pidKey || byPid.has(pidKey)) continue;
-      byPid.set(pidKey, t);
-      const stripped = pidKey.replace(/^P-/i, "");
-      if (stripped && !byShortPid.has(stripped)) {
-        byShortPid.set(stripped, t);
+      const colAPid = (t.pid || "").trim();
+      const colBPid2 = (t.pid2 || "").trim();
+      const primaryPid = colAPid || colBPid2;
+      if (!primaryPid) continue;
+
+      const primaryKey = primaryPid.toUpperCase();
+      if (!byPid.has(primaryKey)) {
+        byPid.set(primaryKey, t);
+        const curingTimeMinutes = getTyreCuringMinutes(t);
+        catalog.push({
+          pid2: primaryPid,
+          tyreName: (t.tyreName || "").trim(),
+          totalProdBalance: t.totalProdBalance ?? 0,
+          thisMonthProdBalance: t.thisMonthProdBalance ?? 0,
+          curingTimeMinutes,
+          curingTimeHours: round2(curingTimeMinutes / 60),
+          greenTyreWeight: round3(t.greenTyreWeight ?? 0),
+          originalMouldSize: (t.originalMouldSize || "").trim(),
+        });
       }
-      const curingTimeMinutes = getTyreCuringMinutes(t);
-      catalog.push({
-        pid2: t.pid2.trim(),
-        tyreName: (t.tyreName || "").trim(),
-        totalProdBalance: t.totalProdBalance ?? 0,
-        thisMonthProdBalance: t.thisMonthProdBalance ?? 0,
-        curingTimeMinutes,
-        curingTimeHours: round2(curingTimeMinutes / 60),
-        greenTyreWeight: round3(t.greenTyreWeight ?? 0),
-        originalMouldSize: (t.originalMouldSize || "").trim(),
-      });
+      if (colBPid2) {
+        const p2Key = colBPid2.toUpperCase();
+        if (!byFallbackPid2.has(p2Key)) {
+          byFallbackPid2.set(p2Key, t);
+        }
+      }
     }
 
-    function resolveSlot(pid2Raw: string): MouldSlotView {
-      const trimmed = (pid2Raw || "").trim();
+    function resolveSlot(pidRaw: string): MouldSlotView {
+      const trimmed = (pidRaw || "").trim();
       if (!trimmed) {
         return {
           pid2: "",
@@ -263,10 +277,7 @@ export async function GET() {
         };
       }
       const upper = trimmed.toUpperCase();
-      const match =
-        byPid.get(upper) ||
-        byPid.get(`P-${upper}`) ||
-        byShortPid.get(upper.replace(/^P-/i, ""));
+      const match = byPid.get(upper) || byFallbackPid2.get(upper);
       if (!match) {
         return {
           pid2: trimmed,
@@ -278,9 +289,10 @@ export async function GET() {
           greenTyreWeight: 0,
         };
       }
+      const resolvedPid = (match.pid || match.pid2 || "").trim();
       const curingTimeMinutes = getTyreCuringMinutes(match);
       return {
-        pid2: match.pid2.trim(),
+        pid2: resolvedPid,
         tyreName: (match.tyreName || "").trim(),
         totalProdBalance: match.totalProdBalance ?? 0,
         thisMonthProdBalance: match.thisMonthProdBalance ?? 0,
