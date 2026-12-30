@@ -65,6 +65,8 @@ export interface LivePlanPressView {
   startTime: string;
   maxCuringMinutes: number;
   loadingTimes: LoadingTimeItem[];
+  dayPlanTyres: number;
+  nightPlanTyres: number;
   totalPlanTyres: number;
   totalPlanWeight: number;
   slots: LivePlanSlotView[];
@@ -75,6 +77,8 @@ export interface LivePlanLineView {
   name: string;
   sortOrder: number;
   pressCount: number;
+  dayPlanTyres: number;
+  nightPlanTyres: number;
   totalPlanTyres: number;
   totalPlanWeight: number;
   presses: LivePlanPressView[];
@@ -282,6 +286,8 @@ export async function GET() {
 
     const lines: LivePlanLineView[] = rawLines.map((line) => {
       let lineTotalTyres = 0;
+      let lineDayTyres = 0;
+      let lineNightTyres = 0;
       let lineTotalWeight = 0;
 
       const presses: LivePlanPressView[] = (line.presses || []).map((p) => {
@@ -295,9 +301,11 @@ export async function GET() {
 
         let maxCuringMinutes = 0;
         let pressTotalWeight = 0;
+        let activeMouldsCount = 0;
 
         for (const r of resolved) {
           if (r.live.pid2) {
+            activeMouldsCount++;
             if (r.live.curingTimeMinutes > maxCuringMinutes) {
               maxCuringMinutes = r.live.curingTimeMinutes;
             }
@@ -311,6 +319,15 @@ export async function GET() {
           maxCuringMinutes
         );
         const scheduledCount = loadingTimes.length;
+        const dayLoadingsCount = loadingTimes.filter(
+          (lt) => lt.shift === "DAY"
+        ).length;
+        const nightLoadingsCount = loadingTimes.filter(
+          (lt) => lt.shift === "NIGHT"
+        ).length;
+
+        const dayPlanTyres = activeMouldsCount * dayLoadingsCount;
+        const nightPlanTyres = activeMouldsCount * nightLoadingsCount;
 
         let pressTotalTyres = 0;
         const slots: LivePlanSlotView[] = resolved.map((r) => {
@@ -331,6 +348,8 @@ export async function GET() {
           };
         });
 
+        lineDayTyres += dayPlanTyres;
+        lineNightTyres += nightPlanTyres;
         lineTotalTyres += pressTotalTyres;
         lineTotalWeight = round3(lineTotalWeight + pressTotalWeight);
 
@@ -340,6 +359,8 @@ export async function GET() {
           startTime: p.startTime || "",
           maxCuringMinutes,
           loadingTimes,
+          dayPlanTyres,
+          nightPlanTyres,
           totalPlanTyres: pressTotalTyres,
           totalPlanWeight: round2(pressTotalWeight),
           slots,
@@ -351,6 +372,8 @@ export async function GET() {
         name: line.name,
         sortOrder: line.sortOrder,
         pressCount: presses.length,
+        dayPlanTyres: lineDayTyres,
+        nightPlanTyres: lineNightTyres,
         totalPlanTyres: lineTotalTyres,
         totalPlanWeight: round2(lineTotalWeight),
         presses,
@@ -383,6 +406,8 @@ export async function GET() {
           ),
         0
       ),
+      dayPlanTyres: lines.reduce((s, l) => s + l.dayPlanTyres, 0),
+      nightPlanTyres: lines.reduce((s, l) => s + l.nightPlanTyres, 0),
       totalPlanTyres: lines.reduce((s, l) => s + l.totalPlanTyres, 0),
       totalPlanWeight: round2(
         lines.reduce((s, l) => s + l.totalPlanWeight, 0)

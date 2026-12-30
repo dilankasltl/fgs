@@ -16,6 +16,8 @@ import {
   Gauge,
   CheckCircle2,
   Layers,
+  Sun,
+  Moon,
 } from "lucide-react";
 import {
   computeLoadingSchedule,
@@ -51,6 +53,8 @@ interface LivePlanPressView {
   startTime: string;
   maxCuringMinutes: number;
   loadingTimes: LoadingTimeItem[];
+  dayPlanTyres: number;
+  nightPlanTyres: number;
   totalPlanTyres: number;
   totalPlanWeight: number;
   slots: LivePlanSlotView[];
@@ -61,6 +65,8 @@ interface LivePlanLineView {
   name: string;
   sortOrder: number;
   pressCount: number;
+  dayPlanTyres: number;
+  nightPlanTyres: number;
   totalPlanTyres: number;
   totalPlanWeight: number;
   presses: LivePlanPressView[];
@@ -83,6 +89,8 @@ interface LivePlanSummary {
   totalSlots?: number;
   runningAssigned: number;
   changingAssigned: number;
+  dayPlanTyres: number;
+  nightPlanTyres: number;
   totalPlanTyres: number;
   totalPlanWeight: number;
 }
@@ -132,17 +140,21 @@ function recomputeLines(lines: LivePlanLineView[]): {
   let totalSlots = 0;
 
   const updatedLines = lines.map((line) => {
+    let lineDayTyres = 0;
+    let lineNightTyres = 0;
     let lineTyres = 0;
     let lineWeight = 0;
 
     const updatedPresses = line.presses.map((p) => {
       let maxCuringMinutes = 0;
       let pressWeight = 0;
+      let activeMouldsCount = 0;
 
       for (const s of p.slots) {
         totalSlots++;
         if (s.live.pid2) {
           runningAssigned++;
+          activeMouldsCount++;
           if (s.live.curingTimeMinutes > maxCuringMinutes) {
             maxCuringMinutes = s.live.curingTimeMinutes;
           }
@@ -159,6 +171,14 @@ function recomputeLines(lines: LivePlanLineView[]): {
         maxCuringMinutes
       );
       const scheduledCount = loadingTimes.length;
+      const dayLoadingsCount = loadingTimes.filter(
+        (lt) => lt.shift === "DAY"
+      ).length;
+      const nightLoadingsCount = loadingTimes.filter(
+        (lt) => lt.shift === "NIGHT"
+      ).length;
+      const dayPlanTyres = activeMouldsCount * dayLoadingsCount;
+      const nightPlanTyres = activeMouldsCount * nightLoadingsCount;
 
       let pressTyres = 0;
       const updatedSlots = p.slots.map((s) => {
@@ -176,6 +196,8 @@ function recomputeLines(lines: LivePlanLineView[]): {
         };
       });
 
+      lineDayTyres += dayPlanTyres;
+      lineNightTyres += nightPlanTyres;
       lineTyres += pressTyres;
       lineWeight = round3(lineWeight + pressWeight);
 
@@ -183,6 +205,8 @@ function recomputeLines(lines: LivePlanLineView[]): {
         ...p,
         maxCuringMinutes,
         loadingTimes,
+        dayPlanTyres,
+        nightPlanTyres,
         slots: updatedSlots,
         totalPlanTyres: pressTyres,
         totalPlanWeight: round2(pressWeight),
@@ -192,6 +216,8 @@ function recomputeLines(lines: LivePlanLineView[]): {
     return {
       ...line,
       pressCount: updatedPresses.length,
+      dayPlanTyres: lineDayTyres,
+      nightPlanTyres: lineNightTyres,
       totalPlanTyres: lineTyres,
       totalPlanWeight: round2(lineWeight),
       presses: updatedPresses,
@@ -206,6 +232,8 @@ function recomputeLines(lines: LivePlanLineView[]): {
       totalSlots,
       runningAssigned,
       changingAssigned,
+      dayPlanTyres: updatedLines.reduce((s, l) => s + l.dayPlanTyres, 0),
+      nightPlanTyres: updatedLines.reduce((s, l) => s + l.nightPlanTyres, 0),
       totalPlanTyres: updatedLines.reduce((s, l) => s + l.totalPlanTyres, 0),
       totalPlanWeight: round2(
         updatedLines.reduce((s, l) => s + l.totalPlanWeight, 0)
@@ -461,6 +489,8 @@ export default function LivePlanTab({
     totalSlots: 0,
     runningAssigned: 0,
     changingAssigned: 0,
+    dayPlanTyres: 0,
+    nightPlanTyres: 0,
     totalPlanTyres: 0,
     totalPlanWeight: 0,
   });
@@ -498,6 +528,8 @@ export default function LivePlanTab({
           totalSlots: 0,
           runningAssigned: 0,
           changingAssigned: 0,
+          dayPlanTyres: 0,
+          nightPlanTyres: 0,
           totalPlanTyres: 0,
           totalPlanWeight: 0,
         }
@@ -613,6 +645,8 @@ export default function LivePlanTab({
         name,
         sortOrder: prev.length + 1,
         pressCount: 0,
+        dayPlanTyres: 0,
+        nightPlanTyres: 0,
         totalPlanTyres: 0,
         totalPlanWeight: 0,
         presses: [],
@@ -660,6 +694,8 @@ export default function LivePlanTab({
                   startTime: "",
                   maxCuringMinutes: 0,
                   loadingTimes: [],
+                  dayPlanTyres: 0,
+                  nightPlanTyres: 0,
                   totalPlanTyres: 0,
                   totalPlanWeight: 0,
                   slots: defaultSlots,
@@ -966,6 +1002,15 @@ export default function LivePlanTab({
             <p className="mt-1 text-2xl font-bold text-indigo-800 dark:text-indigo-200 tabular-nums">
               {fmtNum(summary.totalPlanTyres)}
             </p>
+            <div className="mt-1 flex items-center gap-2 text-[10px] font-bold">
+              <span className="text-amber-700 dark:text-amber-300">
+                Day: {fmtNum(summary.dayPlanTyres)}
+              </span>
+              <span className="text-slate-400">&middot;</span>
+              <span className="text-violet-700 dark:text-violet-300">
+                Night: {fmtNum(summary.nightPlanTyres)}
+              </span>
+            </div>
           </div>
           <div className="h-9 w-9 rounded-xl bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 flex items-center justify-center">
             <Gauge className="h-4 w-4" />
@@ -1161,9 +1206,15 @@ export default function LivePlanTab({
                   </div>
                 )}
 
-                <div className="flex items-center gap-3 text-xs">
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <span className="rounded-lg bg-amber-500/15 dark:bg-amber-500/20 px-2.5 py-1 font-bold text-amber-800 dark:text-amber-300 tabular-nums">
+                    Day Plan: {fmtNum(line.dayPlanTyres)}
+                  </span>
+                  <span className="rounded-lg bg-violet-500/15 dark:bg-violet-500/20 px-2.5 py-1 font-bold text-violet-800 dark:text-violet-300 tabular-nums">
+                    Night Plan: {fmtNum(line.nightPlanTyres)}
+                  </span>
                   <span className="rounded-lg bg-indigo-500/10 dark:bg-indigo-500/20 px-2.5 py-1 font-bold text-indigo-700 dark:text-indigo-300 tabular-nums">
-                    Plan Tyres: {fmtNum(line.totalPlanTyres)}
+                    Total Plan: {fmtNum(line.totalPlanTyres)}
                   </span>
                   <span className="rounded-lg bg-cyan-500/10 dark:bg-cyan-500/20 px-2.5 py-1 font-bold text-cyan-800 dark:text-cyan-300 tabular-nums">
                     Plan Weight: {fmtNum(line.totalPlanWeight)} kg
@@ -1277,10 +1328,10 @@ export default function LivePlanTab({
                       Mould Specs &amp; Qty
                     </th>
                     <th
-                      colSpan={4}
+                      colSpan={6}
                       className="bg-indigo-100/90 dark:bg-indigo-950/80 px-3 py-1.5 text-center text-indigo-900 dark:text-indigo-200"
                     >
-                      Press Plan &amp; Day Loading Schedule
+                      Press Plan &amp; Day / Night Loading Schedule
                     </th>
                   </tr>
 
@@ -1335,6 +1386,12 @@ export default function LivePlanTab({
                     )}
 
                     {/* Press Totals & Schedule */}
+                    <th className="px-2 py-2 font-bold text-right whitespace-nowrap bg-amber-50/70 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200">
+                      Day Plan Tyres
+                    </th>
+                    <th className="px-2 py-2 font-bold text-right whitespace-nowrap bg-violet-50/70 dark:bg-violet-950/40 text-violet-900 dark:text-violet-200">
+                      Night Plan Tyres
+                    </th>
                     <th className="px-2 py-2 font-bold text-right whitespace-nowrap bg-indigo-50/70 dark:bg-indigo-950/40 text-indigo-900 dark:text-indigo-200">
                       Total Plan Tyres
                     </th>
@@ -1344,8 +1401,8 @@ export default function LivePlanTab({
                     <th className="px-2.5 py-2 font-bold whitespace-nowrap">
                       Start Time
                     </th>
-                    <th className="px-2.5 py-2 font-bold whitespace-nowrap min-w-[290px]">
-                      Loading Times (Before 07:00 AM)
+                    <th className="px-2.5 py-2 font-bold whitespace-nowrap min-w-[330px]">
+                      Loading Times (DAY 07AM-07PM / NIGHT 07PM-07AM)
                     </th>
                   </tr>
                 </thead>
@@ -1354,7 +1411,7 @@ export default function LivePlanTab({
                   {line.presses.length === 0 ? (
                     <tr>
                       <td
-                        colSpan={canEdit ? 17 : 16}
+                        colSpan={canEdit ? 19 : 18}
                         className="px-4 py-8 text-center text-slate-500 dark:text-slate-400"
                       >
                         No presses in this line yet. Click &ldquo;Add Press&rdquo; above.
@@ -1644,9 +1701,27 @@ export default function LivePlanTab({
                                   </td>
                                 )}
 
-                                {/* Press Totals, Start Time, & Loading Times (Merged across slots) */}
+                                {/* Press Totals, Start Time, & DAY/NIGHT Loading Times (Merged across slots) */}
                                 {isFirst && (
                                   <>
+                                    <td
+                                      rowSpan={spanCount}
+                                      className="px-2.5 py-2 align-middle text-right tabular-nums bg-amber-50/50 dark:bg-amber-950/20"
+                                    >
+                                      <span className="inline-block rounded-md bg-amber-500/20 dark:bg-amber-500/25 px-2 py-0.5 font-extrabold text-amber-800 dark:text-amber-200">
+                                        {fmtNum(press.dayPlanTyres)}
+                                      </span>
+                                    </td>
+
+                                    <td
+                                      rowSpan={spanCount}
+                                      className="px-2.5 py-2 align-middle text-right tabular-nums bg-violet-50/50 dark:bg-violet-950/20"
+                                    >
+                                      <span className="inline-block rounded-md bg-violet-500/20 dark:bg-violet-500/25 px-2 py-0.5 font-extrabold text-violet-800 dark:text-violet-200">
+                                        {fmtNum(press.nightPlanTyres)}
+                                      </span>
+                                    </td>
+
                                     <td
                                       rowSpan={spanCount}
                                       className="px-2.5 py-2 align-middle text-right tabular-nums bg-indigo-50/50 dark:bg-indigo-950/20"
@@ -1707,48 +1782,95 @@ export default function LivePlanTab({
                                       )}
                                     </td>
 
-                                    {/* Auto Day Loading Schedule Cell */}
+                                    {/* Auto DAY & NIGHT Loading Schedule Cell */}
                                     <td
                                       rowSpan={spanCount}
-                                      className="px-2.5 py-2 align-middle border-l border-slate-200 dark:border-slate-800 min-w-[290px] max-w-[380px]"
+                                      className="px-2.5 py-2 align-middle border-l border-slate-200 dark:border-slate-800 min-w-[330px] max-w-[420px]"
                                     >
                                       {hasAutoSchedule ? (
-                                        <div className="space-y-1">
-                                          <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
-                                            <span className="inline-flex items-center rounded bg-emerald-600/15 dark:bg-emerald-500/20 px-1.5 py-0.5 font-extrabold text-emerald-700 dark:text-emerald-300">
-                                              {press.loadingTimes.length}{" "}
-                                              Loadings
-                                            </span>
-                                            <span className="text-slate-500 dark:text-slate-400 font-medium">
-                                              Max C.T:{" "}
-                                              {formatDurationHMM(
-                                                press.maxCuringMinutes
-                                              )}{" "}
-                                              + {HANDLING_TIME_MINUTES}m
-                                            </span>
-                                          </div>
-                                          <div className="flex flex-wrap gap-1">
-                                            {press.loadingTimes.map(
-                                              (lt, idx) => (
-                                                <span
-                                                  key={`${press.pressId}-lt-${idx}`}
-                                                  className={`inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-semibold tabular-nums ${
-                                                    lt.isNextDay
-                                                      ? "bg-violet-500/15 dark:bg-violet-500/25 text-violet-800 dark:text-violet-200 border border-violet-300/60 dark:border-violet-700/60"
-                                                      : "bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700"
-                                                  }`}
-                                                  title={
-                                                    lt.isNextDay
-                                                      ? `Loading #${idx + 1} (Next Day)`
-                                                      : `Loading #${idx + 1}`
-                                                  }
-                                                >
-                                                  {lt.timeLabel}
+                                        (() => {
+                                          const dayTimes =
+                                            press.loadingTimes.filter(
+                                              (lt) => lt.shift === "DAY"
+                                            );
+                                          const nightTimes =
+                                            press.loadingTimes.filter(
+                                              (lt) => lt.shift === "NIGHT"
+                                            );
+                                          return (
+                                            <div className="space-y-1.5">
+                                              <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                                                <span className="inline-flex items-center rounded bg-emerald-600/15 dark:bg-emerald-500/20 px-1.5 py-0.5 font-extrabold text-emerald-700 dark:text-emerald-300">
+                                                  {press.loadingTimes.length}{" "}
+                                                  Loadings
                                                 </span>
-                                              )
-                                            )}
-                                          </div>
-                                        </div>
+                                                <span className="text-slate-500 dark:text-slate-400 font-medium">
+                                                  Max C.T:{" "}
+                                                  {formatDurationHMM(
+                                                    press.maxCuringMinutes
+                                                  )}{" "}
+                                                  + {HANDLING_TIME_MINUTES}m
+                                                </span>
+                                              </div>
+
+                                              {/* DAY (07:00 AM - 07:00 PM) */}
+                                              <div className="rounded-lg border border-amber-200/80 dark:border-amber-900/50 bg-amber-50/50 dark:bg-amber-950/20 p-1.5">
+                                                <div className="flex items-center gap-1 text-[10px] font-extrabold text-amber-800 dark:text-amber-300 mb-1">
+                                                  <Sun className="h-3 w-3 shrink-0" />
+                                                  <span>
+                                                    DAY (07:00 AM - 07:00 PM)
+                                                    &middot; {dayTimes.length}
+                                                  </span>
+                                                </div>
+                                                <div className="flex flex-wrap gap-1">
+                                                  {dayTimes.length === 0 ? (
+                                                    <span className="text-[10px] text-slate-400">
+                                                      -
+                                                    </span>
+                                                  ) : (
+                                                    dayTimes.map((lt, idx) => (
+                                                      <span
+                                                        key={`${press.pressId}-d-${idx}`}
+                                                        className="inline-flex items-center rounded bg-white dark:bg-slate-900 border border-amber-300/70 dark:border-amber-700/60 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900 dark:text-amber-200 tabular-nums"
+                                                      >
+                                                        {lt.timeLabel}
+                                                      </span>
+                                                    ))
+                                                  )}
+                                                </div>
+                                              </div>
+
+                                              {/* NIGHT (07:00 PM - 07:00 AM) */}
+                                              <div className="rounded-lg border border-violet-200/80 dark:border-violet-900/50 bg-violet-50/50 dark:bg-violet-950/20 p-1.5">
+                                                <div className="flex items-center gap-1 text-[10px] font-extrabold text-violet-800 dark:text-violet-300 mb-1">
+                                                  <Moon className="h-3 w-3 shrink-0" />
+                                                  <span>
+                                                    NIGHT (07:00 PM - 07:00 AM)
+                                                    &middot; {nightTimes.length}
+                                                  </span>
+                                                </div>
+                                                <div className="flex flex-wrap gap-1">
+                                                  {nightTimes.length === 0 ? (
+                                                    <span className="text-[10px] text-slate-400">
+                                                      -
+                                                    </span>
+                                                  ) : (
+                                                    nightTimes.map(
+                                                      (lt, idx) => (
+                                                        <span
+                                                          key={`${press.pressId}-n-${idx}`}
+                                                          className="inline-flex items-center rounded bg-white dark:bg-slate-900 border border-violet-300/70 dark:border-violet-700/60 px-1.5 py-0.5 text-[10px] font-semibold text-violet-900 dark:text-violet-200 tabular-nums"
+                                                        >
+                                                          {lt.timeLabel}
+                                                        </span>
+                                                      )
+                                                    )
+                                                  )}
+                                                </div>
+                                              </div>
+                                            </div>
+                                          );
+                                        })()
                                       ) : (
                                         <span className="text-[10px] text-slate-400 dark:text-slate-500">
                                           {press.startTime

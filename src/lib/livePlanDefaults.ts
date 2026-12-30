@@ -119,11 +119,14 @@ export const START_TIME_OPTIONS: Array<{ value: string; label: string }> = (() =
 export interface LoadingTimeItem {
   timeLabel: string;
   isNextDay: boolean;
+  shift: "DAY" | "NIGHT";
 }
 
 /**
  * Generates press loading times starting from Start Time + 20m handling time,
  * stepping by (maxCuringMinutes + 20m handling time) until before 07:00 AM next day.
+ * DAY: 07:00 AM to before 07:00 PM (420..1139 min)
+ * NIGHT: 07:00 PM to before 07:00 AM next day (1140..1859 min)
  */
 export function computeLoadingSchedule(
   startTimeHHMM: string,
@@ -142,6 +145,7 @@ export function computeLoadingSchedule(
     schedule.push({
       timeLabel: formatClock12h(t),
       isNextDay: t >= 1440,
+      shift: t < 19 * 60 ? "DAY" : "NIGHT",
     });
   }
   return schedule;
