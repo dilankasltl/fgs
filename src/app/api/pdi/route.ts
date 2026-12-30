@@ -1,0 +1,391 @@
+import { NextRequest, NextResponse } from "next/server";
+import { getDb } from "@/lib/mongodb";
+import type { LiveOrder, TyreBalanceRow } from "@/lib/excelParser";
+import {
+  extractPid2FromBarcode,
+  getFgsCountsByOrderAndPid,
+  parseBarcodeInput,
+} from "@/lib/fgsAllocator";
+import { getSessionUser } from "@/lib/auth";
+import { extractBarcodeParts, PdiScanRecord } from "@/lib/pdiHelpers";
+
+export const dynamic = "force-dynamic";
+
+export interface PdiScanOutcome {
+  barcode: string;
+  pid2: string;
+  tyreName: string;
+  result: "scanned" | "wrong_pid" | "duplicate" | "order_full";
+  inFgs?: boolean;
+  message: string;
+}
+
+async function ensurePdiIndexes() {
+  const db = await getDb();
+  const col = db.collection("pdi_scans");
+  await col.createIndex({ barcode: 1 }, { unique: true }).catch(() => {});
+  await col.createIndex({ orderCol: 1, pid2: 1 }).catch(() => {});
+}
+
+export async function GET(req: NextRequest) {
+  try {
+    const session = await getSessionUser();
+    if (!session) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+    if (!session.permissions.canViewFgs) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
+
+    const db = await getDb();
+    const { searchParams } = new URL(req.url);
+    const orderCol = (searchParams.get("orderCol") || "").trim();
+
+    const pdiCol = db.collection("pdi_scans");
+
+    const [ordersRaw, pdiAgg, fgsCounts, selectedOrderScans] = await Promise.all([
+      db
+        .collection("orders")
+        .find({}, { projection: { _id: 0 } })
+        .sort({ colIndex: 1 })
+        .toArray(),
+      pdiCol
+        .aggregate<{
+          _id: { orderCol: string; pid2: string };
+          count: number;
+        }>([
+          {
+            $group: {
+              _id: { orderCol: "$orderCol", pid2: "$pid2" },
+              count: { $sum: 1 },
+            },
+          },
+        ])
+        .toArray(),
+      getFgsCountsByOrderAndPid(db),
+      orderCol
+        ? pdiCol
+            .find({ orderCol }, { projection: { _id: 0 } })
+            .sort({ scannedAt: -1, _id: -1 })
+            .limit(2000)
+            .toArray()
+        : Promise.resolve([]),
+    ]);
+
+    const pdiByOrderAndPid = new Map<string, number>();
+    const pdiByOrder = new Map<string, number>();
+    for (const row of pdiAgg) {
+      const col = (row._id.orderCol || "").trim();
+      const pid = (row._id.pid2 || "").trim().toUpperCase();
+      if (!col || !pid) continue;
+      pdiByOrderAndPid.set(`${col}::${pid}`, row.count);
+      pdiByOrder.set(col, (pdiByOrder.get(col) || 0) + row.count);
+    }
+
+    const typedOrders = ordersRaw as unknown as LiveOrder[];
+    let completeOrders = 0;
+    let totalOrderQty = 0;
+    let totalPdiScanned = 0;
+
+    const orders = typedOrders.map((order) => {
+      const pdiTotal = pdiByOrder.get(order.colLetter) || 0;
+      const fgsTotal = fgsCounts.byOrder.get(order.colLetter) || 0;
+      const items = order.items.map((item) => {
+        const key = `${order.colLetter}::${item.pid2.trim().toUpperCase()}`;
+        const pdiCount = pdiByOrderAndPid.get(key) || 0;
+        const fgsCount = fgsCounts.byOrderAndPid.get(key) || 0;
+        return {
+          ...item,
+          pdiCount,
+          fgsCount,
+        };
+      });
+
+      const computedTotalQty = items.reduce((sum, it) => sum + (it.qty || 0), 0);
+      const effectiveOrderQty = order.orderQty || computedTotalQty;
+      const isComplete =
+        items.length > 0 &&
+        items.every((it) => it.qty <= 0 || it.pdiCount >= it.qty) &&
+        pdiTotal >= effectiveOrderQty;
+
+      if (isComplete && effectiveOrderQty > 0) completeOrders += 1;
+      totalOrderQty += effectiveOrderQty;
+      totalPdiScanned += pdiTotal;
+
+      return {
+        ...order,
+        orderQty: effectiveOrderQty,
+        pdiTotal,
+        fgsTotal,
+        isComplete,
+        items,
+      };
+    });
+
+    return NextResponse.json({
+      orders,
+      scans: selectedOrderScans,
+      totals: {
+        totalOrders: orders.length,
+        completeOrders,
+        totalOrderQty,
+        totalPdiScanned,
+      },
+    });
+  } catch (err) {
+    console.error("PDI GET error:", err);
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Failed to load PDI data." },
+      { status: 500 }
+    );
+  }
+}
+
+export async function POST(req: NextRequest) {
+  try {
+    const session = await getSessionUser();
+    if (!session) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+    if (!session.permissions.canEditFgs) {
+      return NextResponse.json(
+        { error: "Read-only access: PDI scanning is disabled for your account." },
+        { status: 403 }
+      );
+    }
+
+    const body = await req.json().catch(() => ({}));
+    const orderCol = typeof body?.orderCol === "string" ? body.orderCol.trim() : "";
+    const selectedPid2Raw =
+      typeof body?.pid2 === "string" ? body.pid2.trim().toUpperCase() : "";
+    const rawBarcodes = body?.barcodes ?? body?.barcode ?? "";
+
+    if (!orderCol) {
+      return NextResponse.json(
+        { error: "Please select an order first." },
+        { status: 400 }
+      );
+    }
+    if (!selectedPid2Raw) {
+      return NextResponse.json(
+        { error: "Please select a PID2 from the order before scanning." },
+        { status: 400 }
+      );
+    }
+
+    const barcodes = parseBarcodeInput(rawBarcodes);
+    if (barcodes.length === 0) {
+      return NextResponse.json(
+        { error: "Please scan or enter at least one barcode." },
+        { status: 400 }
+      );
+    }
+
+    const db = await getDb();
+    await ensurePdiIndexes();
+
+    const orderDoc = (await db
+      .collection("orders")
+      .findOne({ colLetter: orderCol }, { projection: { _id: 0 } })) as unknown as LiveOrder | null;
+
+    if (!orderDoc) {
+      return NextResponse.json(
+        { error: `Order (${orderCol}) not found.` },
+        { status: 404 }
+      );
+    }
+
+    const targetItem = orderDoc.items.find(
+      (it) => it.pid2.trim().toUpperCase() === selectedPid2Raw
+    );
+    if (!targetItem) {
+      return NextResponse.json(
+        { error: `PID2 ${selectedPid2Raw} does not belong to this order.` },
+        { status: 400 }
+      );
+    }
+
+    const pdiCol = db.collection("pdi_scans");
+    const [existingDupes, currentPidCount, fgsMatches, tyreDoc] = await Promise.all([
+      pdiCol
+        .find(
+          { barcode: { $in: barcodes } },
+          { projection: { _id: 0, barcode: 1, orderName: 1, orderCol: 1 } }
+        )
+        .toArray(),
+      pdiCol.countDocuments({ orderCol, pid2: selectedPid2Raw }),
+      db
+        .collection("fgs_scans")
+        .find(
+          { barcode: { $in: barcodes } },
+          { projection: { _id: 0, barcode: 1 } }
+        )
+        .toArray(),
+      db
+        .collection("tyres")
+        .findOne(
+          { pid2: { $in: [selectedPid2Raw, targetItem.pid2] } },
+          { projection: { _id: 0, tyreName: 1 } }
+        ) as Promise<Pick<TyreBalanceRow, "tyreName"> | null>,
+    ]);
+
+    const dupeMap = new Map<string, { orderName: string; orderCol: string }>();
+    for (const d of existingDupes) {
+      dupeMap.set(String(d.barcode).toUpperCase(), {
+        orderName: String(d.orderName || d.orderCol || ""),
+        orderCol: String(d.orderCol || ""),
+      });
+    }
+
+    const fgsSet = new Set(fgsMatches.map((f) => String(f.barcode).toUpperCase()));
+    const tyreName = targetItem.tyreName || tyreDoc?.tyreName || selectedPid2Raw;
+
+    let remaining = Math.max(0, (targetItem.qty || 0) - currentPidCount);
+    const nowIso = new Date().toISOString();
+    const docsToInsert: PdiScanRecord[] = [];
+    const outcomes: PdiScanOutcome[] = [];
+
+    for (const barcode of barcodes) {
+      const parts = extractBarcodeParts(barcode);
+      const scannedPid = extractPid2FromBarcode(barcode).toUpperCase();
+
+      if (scannedPid !== selectedPid2Raw) {
+        outcomes.push({
+          barcode,
+          pid2: scannedPid,
+          tyreName: "",
+          result: "wrong_pid",
+          message: `Wrong PID2 (${scannedPid || "unknown"}). Selected PID2 is ${selectedPid2Raw}.`,
+        });
+        continue;
+      }
+
+      const existing = dupeMap.get(barcode);
+      if (existing) {
+        outcomes.push({
+          barcode,
+          pid2: selectedPid2Raw,
+          tyreName,
+          result: "duplicate",
+          message: `Duplicate barcode — already scanned in PDI (${existing.orderName || existing.orderCol}).`,
+        });
+        continue;
+      }
+
+      if (remaining <= 0) {
+        outcomes.push({
+          barcode,
+          pid2: selectedPid2Raw,
+          tyreName,
+          result: "order_full",
+          message: `${selectedPid2Raw} is already COMPLETE (${targetItem.qty}/${targetItem.qty}).`,
+        });
+        continue;
+      }
+
+      const inFgs = fgsSet.has(barcode);
+      remaining -= 1;
+      dupeMap.set(barcode, {
+        orderName: orderDoc.orderName,
+        orderCol: orderDoc.colLetter,
+      });
+
+      docsToInsert.push({
+        barcode,
+        pid2: selectedPid2Raw,
+        tyreName,
+        orderCol: orderDoc.colLetter,
+        orderNo: orderDoc.orderNo || "",
+        orderName: orderDoc.orderName || "",
+        stencilNo: parts.stencilNo,
+        grade: parts.grade,
+        inFgs,
+        scannedAt: nowIso,
+        scannedBy: session.user.username,
+      });
+
+      outcomes.push({
+        barcode,
+        pid2: selectedPid2Raw,
+        tyreName,
+        result: "scanned",
+        inFgs,
+        message: `Scanned for ${selectedPid2Raw} (${targetItem.qty - remaining}/${targetItem.qty}).`,
+      });
+    }
+
+    if (docsToInsert.length > 0) {
+      await pdiCol.insertMany(docsToInsert, { ordered: false });
+    }
+
+    const updatedPidCount = currentPidCount + docsToInsert.length;
+
+    return NextResponse.json({
+      ok: true,
+      outcomes,
+      addedCount: docsToInsert.length,
+      selectedPidScanned: updatedPidCount,
+      selectedPidOrderQty: targetItem.qty,
+      isPidComplete: updatedPidCount >= targetItem.qty,
+    });
+  } catch (err) {
+    console.error("PDI POST error:", err);
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Failed to save PDI scan." },
+      { status: 500 }
+    );
+  }
+}
+
+export async function DELETE(req: NextRequest) {
+  try {
+    const session = await getSessionUser();
+    if (!session) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+    if (!session.permissions.canEditFgs) {
+      return NextResponse.json(
+        { error: "Read-only access: delete is disabled for your account." },
+        { status: 403 }
+      );
+    }
+
+    const body = await req.json().catch(() => ({}));
+    const barcode =
+      typeof body?.barcode === "string" ? body.barcode.trim().toUpperCase() : "";
+    const orderCol =
+      typeof body?.orderCol === "string" ? body.orderCol.trim() : "";
+    const pid2 =
+      typeof body?.pid2 === "string" ? body.pid2.trim().toUpperCase() : "";
+    const clearOrder = Boolean(body?.clearOrder);
+
+    const db = await getDb();
+    const pdiCol = db.collection("pdi_scans");
+
+    if (barcode) {
+      const res = await pdiCol.deleteOne({ barcode });
+      return NextResponse.json({ ok: true, deletedCount: res.deletedCount });
+    }
+
+    if (orderCol && pid2) {
+      const res = await pdiCol.deleteMany({ orderCol, pid2 });
+      return NextResponse.json({ ok: true, deletedCount: res.deletedCount });
+    }
+
+    if (orderCol && clearOrder) {
+      const res = await pdiCol.deleteMany({ orderCol });
+      return NextResponse.json({ ok: true, deletedCount: res.deletedCount });
+    }
+
+    return NextResponse.json(
+      { error: "Provide barcode, or orderCol + pid2, or orderCol + clearOrder." },
+      { status: 400 }
+    );
+  } catch (err) {
+    console.error("PDI DELETE error:", err);
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Failed to delete PDI scan." },
+      { status: 500 }
+    );
+  }
+}

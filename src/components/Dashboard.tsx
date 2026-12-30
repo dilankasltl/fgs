@@ -29,12 +29,14 @@ import {
   Activity,
   MapPin,
   GitMerge,
+  ClipboardCheck,
 } from "lucide-react";
 import FgsTab from "@/components/FgsTab";
 import LocationTab from "@/components/LocationTab";
 import GtMergeTab from "@/components/GtMergeTab";
 import TimeLineTab from "@/components/TimeLineTab";
 import OutTab from "@/components/OutTab";
+import ReadyToPdiTab from "@/components/ReadyToPdiTab";
 import MouldCapacityTab from "@/components/MouldCapacityTab";
 import ShipmentDateTab from "@/components/ShipmentDateTab";
 import LivePlanTab from "@/components/LivePlanTab";
@@ -130,6 +132,7 @@ export default function Dashboard() {
     | "gt_merge"
     | "timeline"
     | "out"
+    | "ready_pdi"
     | "users"
   >("balance");
   const [meta, setMeta] = useState<SyncMeta | null>(null);
@@ -904,6 +907,19 @@ export default function Dashboard() {
               <GitMerge className="h-4 w-4" />
               STOCK MERGE WITH GT
             </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab("ready_pdi")}
+              className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition-all cursor-pointer ${
+                activeTab === "ready_pdi"
+                  ? "bg-gradient-to-r from-emerald-600 to-cyan-600 text-white shadow-sm"
+                  : "text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white"
+              }`}
+            >
+              <ClipboardCheck className="h-4 w-4" />
+              READY TO PDI
+            </button>
             </>
             )}
 
@@ -927,7 +943,10 @@ export default function Dashboard() {
 
       <main className="mx-auto max-w-[1600px] px-4 py-5 sm:px-6 space-y-5">
         {/* Top KPI Cards */}
-        {meta && permissions.canViewFgs && activeTab !== "gt_merge" && (
+        {meta &&
+          permissions.canViewFgs &&
+          activeTab !== "gt_merge" &&
+          activeTab !== "ready_pdi" && (
           <div className="no-print grid grid-cols-2 gap-3 lg:grid-cols-4">
             <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-sm flex items-center justify-between">
               <div>
@@ -1630,6 +1649,15 @@ export default function Dashboard() {
           <OutTab
             readOnly={!permissions.canEditFgs}
             onOutChanged={fetchOutBadge}
+          />
+        )}
+
+        {/* TAB: READY TO PDI */}
+        {activeTab === "ready_pdi" && permissions.canViewFgs && (
+          <ReadyToPdiTab
+            readOnly={!permissions.canEditFgs}
+            refreshKey={syncVersion}
+            onPdiChanged={fetchOrders}
           />
         )}
 
