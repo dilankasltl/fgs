@@ -41,6 +41,7 @@ export interface LocationPreviewItem {
   pid2: string;
   tyreName: string;
   found: boolean;
+  inFgs: boolean;
   existingLocation: string | null;
   existingOrderName: string | null;
   isWipMove: boolean;
@@ -146,13 +147,14 @@ export async function GET(req: NextRequest) {
         });
       }
 
+      const fgsBarcodeSet = new Set<string>();
       const fgsOrderMap = new Map<string, string>();
       for (const doc of existingFgsDocs) {
+        const bc = String(doc.barcode || "").toUpperCase();
+        if (!bc) continue;
+        fgsBarcodeSet.add(bc);
         if (doc.matchedOrderName) {
-          fgsOrderMap.set(
-            String(doc.barcode).toUpperCase(),
-            String(doc.matchedOrderName)
-          );
+          fgsOrderMap.set(bc, String(doc.matchedOrderName));
         }
       }
 
@@ -190,6 +192,7 @@ export async function GET(req: NextRequest) {
           pid2: tyre ? tyre.pid2.trim().toUpperCase() : item.pid2,
           tyreName: tyre ? tyre.tyreName : "",
           found: Boolean(tyre),
+          inFgs: fgsBarcodeSet.has(item.barcode),
           existingLocation: existingLoc,
           existingOrderName: existing?.orderName || null,
           isWipMove,
@@ -240,6 +243,40 @@ export async function GET(req: NextRequest) {
         .toArray(),
     ]);
 
+    const itemBarcodes = items
+      .map((i) => String(i.barcode || "").toUpperCase())
+      .filter(Boolean);
+
+    const fgsMatchesForItems =
+      itemBarcodes.length > 0
+        ? await fgsCol
+            .find(
+              { barcode: { $in: itemBarcodes } },
+              { projection: { _id: 0, barcode: 1, matchedOrderName: 1 } }
+            )
+            .toArray()
+        : [];
+
+    const itemFgsSet = new Set<string>();
+    const itemFgsOrderMap = new Map<string, string>();
+    for (const fm of fgsMatchesForItems) {
+      const bc = String(fm.barcode || "").toUpperCase();
+      if (!bc) continue;
+      itemFgsSet.add(bc);
+      if (fm.matchedOrderName) {
+        itemFgsOrderMap.set(bc, String(fm.matchedOrderName));
+      }
+    }
+
+    const enrichedItems = items.map((row) => {
+      const bc = String(row.barcode || "").toUpperCase();
+      return {
+        ...row,
+        inFgs: itemFgsSet.has(bc),
+        fgsOrderName: itemFgsOrderMap.get(bc) || null,
+      };
+    });
+
     const locationCounts: Record<string, number> = {};
     let occupiedCount = 0;
     for (const row of locAgg) {
@@ -266,7 +303,7 @@ export async function GET(req: NextRequest) {
       locationCounts,
       occupiedCount,
       totalItems,
-      items,
+      items: enrichedItems,
       liveOrders: liveOrdersSummary,
     });
   } catch (err) {

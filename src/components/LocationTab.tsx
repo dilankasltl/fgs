@@ -39,6 +39,8 @@ interface LocationStoredRow {
   orderName: string;
   scannedAt: string;
   scannedBy?: string;
+  inFgs?: boolean;
+  fgsOrderName?: string | null;
 }
 
 interface LiveOrderLite {
@@ -97,11 +99,18 @@ export default function LocationTab({
   const [scanMode, setScanMode] = useState<"single" | "multi">("single");
   const [singleInput, setSingleInput] = useState("");
   const [multiInput, setMultiInput] = useState("");
+  const [multiPreviews, setMultiPreviews] = useState<LocationPreviewItem[]>([]);
+  const [loadingMultiPreview, setLoadingMultiPreview] = useState(false);
   const [checkingPreview, setCheckingPreview] = useState(false);
   const [queue, setQueue] = useState<QueuedLocationItem[]>([]);
   const [lastPreview, setLastPreview] = useState<LocationPreviewItem | null>(null);
   const [outcomes, setOutcomes] = useState<LocationScanOutcome[]>([]);
   const [saving, setSaving] = useState(false);
+
+  // Summary Table scope ("location" = selected rack / search, "all" = all locations)
+  const [summaryScope, setSummaryScope] = useState<"location" | "all">("location");
+  const [allSummaryItems, setAllSummaryItems] = useState<LocationStoredRow[]>([]);
+  const [loadingAllSummary, setLoadingAllSummary] = useState(false);
 
   // Modals
   const [expandedSection, setExpandedSection] = useState<
@@ -161,6 +170,104 @@ export default function LocationTab({
     }, 150);
     return () => clearTimeout(timer);
   }, [selectedLocation, searchQuery, loadLocationData]);
+
+  const loadAllSummary = useCallback(async () => {
+    setLoadingAllSummary(true);
+    try {
+      const res = await fetch("/api/locations?location=ALL", {
+        cache: "no-store",
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setAllSummaryItems(data.items || []);
+      }
+    } catch {
+      // silent background summary error
+    } finally {
+      setLoadingAllSummary(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (summaryScope === "all") {
+      loadAllSummary();
+    }
+  }, [summaryScope, totalItems, loadAllSummary]);
+
+  // Live debounced preview for Single Scan while typing/scanning (before Enter)
+  useEffect(() => {
+    if (scanMode !== "single" || readOnly) return;
+    const barcodes = parseBarcodeInput(singleInput);
+    if (barcodes.length === 0) return;
+    const target = barcodes[0];
+    // Wait until it looks like a full PID2+barcode (at least 7 chars and contains L/M marker)
+    if (target.length < 7 || !/[LM]/i.test(target.slice(1))) return;
+
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      try {
+        const params = new URLSearchParams({
+          preview: target,
+          targetLocation: selectedLocation,
+        });
+        const res = await fetch(`/api/locations?${params.toString()}`, {
+          cache: "no-store",
+        });
+        if (!res.ok || cancelled) return;
+        const data = await res.json();
+        if (!cancelled && Array.isArray(data.previews) && data.previews[0]) {
+          setLastPreview(data.previews[0]);
+        }
+      } catch {
+        // ignore transient typing lookup failure
+      }
+    }, 160);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [singleInput, scanMode, selectedLocation, readOnly]);
+
+  // Live debounced preview for Multiple Scan BEFORE clicking Add Scan
+  useEffect(() => {
+    if (scanMode !== "multi" || readOnly) {
+      return;
+    }
+    const barcodes = parseBarcodeInput(multiInput);
+    if (barcodes.length === 0) {
+      setMultiPreviews([]);
+      setLoadingMultiPreview(false);
+      return;
+    }
+
+    let cancelled = false;
+    setLoadingMultiPreview(true);
+    const timer = setTimeout(async () => {
+      try {
+        const params = new URLSearchParams({
+          preview: barcodes.join(","),
+          targetLocation: selectedLocation,
+        });
+        const res = await fetch(`/api/locations?${params.toString()}`, {
+          cache: "no-store",
+        });
+        if (!res.ok || cancelled) return;
+        const data = await res.json();
+        if (!cancelled) {
+          setMultiPreviews(data.previews || []);
+        }
+      } catch {
+        if (!cancelled) setMultiPreviews([]);
+      } finally {
+        if (!cancelled) setLoadingMultiPreview(false);
+      }
+    }, 180);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [multiInput, scanMode, selectedLocation, readOnly]);
 
   const currentLocIndex = ALL_LOCATIONS.indexOf(selectedLocation);
   const currentLocItemCount = locationCounts[selectedLocation] || 0;
@@ -296,6 +403,7 @@ export default function LocationTab({
     const val = multiInput.trim();
     if (!val) return;
     setMultiInput("");
+    setMultiPreviews([]);
     await addBarcodesToQueue(val);
   }
 
@@ -537,26 +645,66 @@ export default function LocationTab({
     }
   }
 
-  // Group items summary by Tyre Name for current displayed list
-  const tyreSummaryInLocation = useMemo(() => {
-    const counts = new Map<string, { tyreName: string; pid2: string; count: number }>();
-    for (const row of items) {
-      const key = `${row.pid2}::${row.tyreName}`;
-      const existing = counts.get(key);
+  // Summary Table grouped by Location + Order Name + PID2 + Tyre Name
+  const summaryRows = useMemo(() => {
+    const sourceItems = summaryScope === "all" ? allSummaryItems : items;
+    const map = new Map<
+      string,
+      {
+        location: string;
+        pid2: string;
+        tyreName: string;
+        orderName: string;
+        count: number;
+        fgsCount: number;
+      }
+    >();
+
+    for (const row of sourceItems) {
+      const loc = row.location || "-";
+      const pid2 = row.pid2 || "-";
+      const tyreName = row.tyreName || "-";
+      const orderName = row.orderName || "-";
+      const key = `${loc}::${orderName}::${pid2}::${tyreName}`;
+      const existing = map.get(key);
       if (existing) {
         existing.count += 1;
+        if (row.inFgs) existing.fgsCount += 1;
       } else {
-        counts.set(key, {
-          tyreName: row.tyreName,
-          pid2: row.pid2,
+        map.set(key, {
+          location: loc,
+          pid2,
+          tyreName,
+          orderName,
           count: 1,
+          fgsCount: row.inFgs ? 1 : 0,
         });
       }
     }
-    return Array.from(counts.values()).sort((a, b) =>
-      a.tyreName.localeCompare(b.tyreName)
-    );
-  }, [items]);
+
+    return Array.from(map.values()).sort((a, b) => {
+      const locCmp = a.location.localeCompare(b.location);
+      if (locCmp !== 0) return locCmp;
+      const ordCmp = a.orderName.localeCompare(b.orderName);
+      if (ordCmp !== 0) return ordCmp;
+      return a.tyreName.localeCompare(b.tyreName);
+    });
+  }, [summaryScope, allSummaryItems, items]);
+
+  const summaryTotals = useMemo(() => {
+    let totalCount = 0;
+    let totalFgsCount = 0;
+    for (const r of summaryRows) {
+      totalCount += r.count;
+      totalFgsCount += r.fgsCount;
+    }
+    return { totalCount, totalFgsCount };
+  }, [summaryRows]);
+
+  const queuedBarcodeSet = useMemo(
+    () => new Set(queue.map((q) => q.barcode)),
+    [queue]
+  );
 
   // Print report cascading filters & tyre count summary
   const printOrderOptions = useMemo(() => {
@@ -976,7 +1124,7 @@ export default function LocationTab({
               </button>
             </div>
           ) : (
-            <div className="space-y-2">
+            <div className="space-y-3">
               <textarea
                 rows={4}
                 value={multiInput}
@@ -984,11 +1132,11 @@ export default function LocationTab({
                 placeholder="Paste or scan multiple barcodes (one per line, or separated by commas)..."
                 className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-4 py-3 text-sm font-mono text-slate-900 dark:text-white focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/20"
               />
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs text-slate-500 dark:text-slate-400">
                   {multiInput.trim()
-                    ? `${parseBarcodeInput(multiInput).length} unique barcodes ready`
-                    : "Ready for batch input"}
+                    ? `${parseBarcodeInput(multiInput).length} unique barcodes scanned`
+                    : "Ready for batch input — live tyre details appear below before clicking Add Scan"}
                 </span>
                 <button
                   type="button"
@@ -996,42 +1144,182 @@ export default function LocationTab({
                   onClick={handleMultiQueueSubmit}
                   className="rounded-xl bg-teal-600 hover:bg-teal-500 px-5 py-2.5 text-sm font-bold text-white shadow-sm disabled:opacity-50 cursor-pointer"
                 >
-                  {checkingPreview ? "Checking..." : "Add Batch to Queue"}
+                  {checkingPreview ? "Checking..." : "Add Scan"}
                 </button>
               </div>
+
+              {/* LIVE MULTI-SCAN PREVIEW BEFORE CLICKING ADD SCAN */}
+              {(loadingMultiPreview || multiPreviews.length > 0) && (
+                <div className="rounded-2xl border-2 border-teal-500/40 dark:border-teal-500/30 bg-slate-50/90 dark:bg-slate-950/80 p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 pb-2.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs font-extrabold uppercase tracking-wider text-teal-700 dark:text-teal-300">
+                        Live Scanned Preview ({multiPreviews.length})
+                      </span>
+                      {loadingMultiPreview && (
+                        <span className="text-xs text-slate-500 animate-pulse">
+                          Looking up tyres...
+                        </span>
+                      )}
+                    </div>
+                    {multiPreviews.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-2 text-xs font-bold">
+                        <span className="rounded-full bg-emerald-100 dark:bg-emerald-950 px-2.5 py-0.5 text-emerald-700 dark:text-emerald-300">
+                          Ready:{" "}
+                          {
+                            multiPreviews.filter(
+                              (p) =>
+                                p.found &&
+                                !queuedBarcodeSet.has(p.barcode) &&
+                                (!p.existingLocation || p.isWipMove)
+                            ).length
+                          }
+                        </span>
+                        <span className="rounded-full bg-teal-100 dark:bg-teal-950 px-2.5 py-0.5 text-teal-700 dark:text-teal-300">
+                          FGS Scanned:{" "}
+                          {multiPreviews.filter((p) => p.inFgs).length}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="space-y-2 max-h-96 overflow-y-auto pr-1">
+                    {multiPreviews.map((p, idx) => {
+                      const alreadyInQueue = queuedBarcodeSet.has(p.barcode);
+                      const isBlocked =
+                        !p.found ||
+                        alreadyInQueue ||
+                        Boolean(p.existingLocation && !p.isWipMove);
+
+                      return (
+                        <div
+                          key={`${p.barcode}-${idx}`}
+                          className={`rounded-xl border p-3.5 transition-all ${
+                            !p.found
+                              ? "border-rose-300 dark:border-rose-800 bg-rose-50/80 dark:bg-rose-950/30"
+                              : alreadyInQueue || (p.existingLocation && !p.isWipMove)
+                              ? "border-amber-300 dark:border-amber-800 bg-amber-50/80 dark:bg-amber-950/30"
+                              : "border-emerald-300 dark:border-emerald-800/80 bg-white dark:bg-slate-900"
+                          }`}
+                        >
+                          <div className="flex flex-wrap items-start justify-between gap-2">
+                            <div className="space-y-1">
+                              <div className="flex flex-wrap items-center gap-2 text-xs">
+                                <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-slate-200 dark:bg-slate-800 font-bold text-slate-700 dark:text-slate-300 tabular-nums">
+                                  {idx + 1}
+                                </span>
+                                <span className="font-mono text-sm font-extrabold text-slate-900 dark:text-white">
+                                  {p.barcode}
+                                </span>
+                                <span className="rounded-md bg-indigo-100 dark:bg-indigo-950 px-2 py-0.5 font-mono font-bold text-indigo-700 dark:text-indigo-300">
+                                  PID2: {p.pid2}
+                                </span>
+                                {p.inFgs && (
+                                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-2.5 py-0.5 text-[11px] font-extrabold text-white shadow-sm">
+                                    <CheckCircle2 className="h-3 w-3" />
+                                    FGS Scanned
+                                  </span>
+                                )}
+                              </div>
+
+                              <div
+                                className={`text-lg sm:text-xl font-black tracking-tight ${
+                                  p.found
+                                    ? "text-slate-900 dark:text-white"
+                                    : "text-rose-700 dark:text-rose-300"
+                                }`}
+                              >
+                                {p.tyreName || "PID2 not found in ORDER BALANCE"}
+                              </div>
+
+                              {p.matchingOrders.length > 0 && (
+                                <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                                  <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                                    Orders:
+                                  </span>
+                                  {p.matchingOrders.slice(0, 4).map((mo) => (
+                                    <span
+                                      key={`${p.barcode}-${mo.colLetter}-${mo.orderName}`}
+                                      className="rounded-md bg-blue-50 dark:bg-blue-950/70 px-2 py-0.5 text-[11px] font-bold text-blue-700 dark:text-blue-300"
+                                    >
+                                      {mo.orderName}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+
+                            <div className="shrink-0">
+                              {!p.found ? (
+                                <span className="rounded-full bg-rose-600 px-3 py-1 text-xs font-extrabold text-white">
+                                  Unknown PID2
+                                </span>
+                              ) : alreadyInQueue ? (
+                                <span className="rounded-full bg-amber-600 px-3 py-1 text-xs font-extrabold text-white">
+                                  Already in Queue
+                                </span>
+                              ) : p.isWipMove ? (
+                                <span className="rounded-full bg-sky-600 px-3 py-1 text-xs font-extrabold text-white">
+                                  Move {p.existingLocation} → {selectedLocation}
+                                </span>
+                              ) : p.existingLocation ? (
+                                <span className="rounded-full bg-amber-600 px-3 py-1 text-xs font-extrabold text-white">
+                                  Stored in {p.existingLocation}
+                                </span>
+                              ) : !isBlocked ? (
+                                <span className="rounded-full bg-emerald-600 px-3 py-1 text-xs font-extrabold text-white">
+                                  Ready for {selectedLocation}
+                                </span>
+                              ) : null}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
-          {/* Last Scanned Live Preview Banner */}
+          {/* Last Scanned Live Preview Banner (Prominent Big Tyre Name) */}
           {lastPreview && (
             <div
-              className={`rounded-xl border p-3 flex flex-wrap items-center justify-between gap-2 ${
+              className={`rounded-2xl border-2 p-4 flex flex-wrap items-center justify-between gap-3 shadow-sm ${
                 !lastPreview.found
-                  ? "border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-200"
+                  ? "border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-900 dark:text-rose-200"
                   : lastPreview.existingLocation && !lastPreview.isWipMove
-                  ? "border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-200"
-                  : "border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-900 dark:text-emerald-200"
+                  ? "border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200"
+                  : "border-emerald-400 dark:border-emerald-700 bg-emerald-50/90 dark:bg-emerald-950/40 text-emerald-950 dark:text-emerald-100"
               }`}
             >
-              <div className="flex flex-wrap items-center gap-3 text-xs">
-                <span className="font-mono font-bold">
-                  {lastPreview.barcode}
-                </span>
-                <span className="rounded bg-black/10 dark:bg-white/10 px-2 py-0.5 font-mono font-semibold">
-                  PID2: {lastPreview.pid2}
-                </span>
-                <span className="font-extrabold">
+              <div className="space-y-1.5">
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <span className="font-mono text-sm font-extrabold">
+                    {lastPreview.barcode}
+                  </span>
+                  <span className="rounded-md bg-black/10 dark:bg-white/10 px-2.5 py-0.5 font-mono font-bold">
+                    PID2: {lastPreview.pid2}
+                  </span>
+                  {lastPreview.inFgs && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-2.5 py-0.5 text-[11px] font-extrabold text-white shadow-sm">
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      FGS Scanned
+                    </span>
+                  )}
+                </div>
+                <div className="text-xl sm:text-2xl font-black tracking-tight">
                   {lastPreview.tyreName || "Unknown Tyre"}
-                </span>
+                </div>
               </div>
-              <div className="text-xs font-bold">
+              <div className="rounded-xl bg-white/80 dark:bg-black/30 px-3.5 py-2 text-xs font-extrabold shadow-sm">
                 {!lastPreview.found
                   ? "PID2 not in ORDER BALANCE"
                   : lastPreview.isWipMove
                   ? `Will move from ${lastPreview.existingLocation} → ${selectedLocation}`
                   : lastPreview.existingLocation
                   ? `Already stored in ${lastPreview.existingLocation}`
-                  : `Queued for ${selectedLocation}`}
+                  : `Queued / Ready for ${selectedLocation}`}
               </div>
             </div>
           )}
@@ -1137,7 +1425,15 @@ export default function LocationTab({
                           {idx + 1}
                         </td>
                         <td className="px-3 py-2 font-mono font-bold text-slate-900 dark:text-white whitespace-nowrap">
-                          {qItem.barcode}
+                          <div className="flex items-center gap-1.5">
+                            <span>{qItem.barcode}</span>
+                            {qItem.inFgs && (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-extrabold text-white">
+                                <CheckCircle2 className="h-2.5 w-2.5" />
+                                FGS Scanned
+                              </span>
+                            )}
+                          </div>
                         </td>
                         <td className="px-3 py-2 font-mono font-semibold text-indigo-600 dark:text-indigo-400 whitespace-nowrap">
                           {qItem.pid2}
@@ -1203,6 +1499,179 @@ export default function LocationTab({
         </section>
       )}
 
+      {/* COMPACT LOCATION SUMMARY TABLE */}
+      <section
+        className={`rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm overflow-hidden ${hideOnPrint}`}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 p-4">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+              <Layers className="h-4 w-4 text-indigo-500" />
+              Location Summary Table
+            </h3>
+            <span className="rounded-full bg-indigo-100 dark:bg-indigo-950/70 px-2.5 py-0.5 text-xs font-extrabold text-indigo-700 dark:text-indigo-300 tabular-nums">
+              Total: {summaryTotals.totalCount} pcs
+            </span>
+            <span className="rounded-full bg-emerald-100 dark:bg-emerald-950/70 px-2.5 py-0.5 text-xs font-extrabold text-emerald-700 dark:text-emerald-300 tabular-nums">
+              FGS Scanned: {summaryTotals.totalFgsCount}
+            </span>
+          </div>
+
+          <div className="flex items-center rounded-xl bg-slate-100 dark:bg-slate-800 p-1">
+            <button
+              type="button"
+              onClick={() => setSummaryScope("location")}
+              className={`rounded-lg px-3 py-1 text-xs font-semibold transition-all cursor-pointer ${
+                summaryScope === "location"
+                  ? "bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm"
+                  : "text-slate-600 dark:text-slate-400"
+              }`}
+            >
+              {searchQuery.trim()
+                ? "Current Search"
+                : `This Location (${selectedLocation})`}
+            </button>
+            <button
+              type="button"
+              onClick={() => setSummaryScope("all")}
+              className={`rounded-lg px-3 py-1 text-xs font-semibold transition-all cursor-pointer ${
+                summaryScope === "all"
+                  ? "bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm"
+                  : "text-slate-600 dark:text-slate-400"
+              }`}
+            >
+              All Locations
+            </button>
+          </div>
+        </div>
+
+        <div className="overflow-x-auto max-h-72">
+          <table className="min-w-full divide-y divide-slate-200 dark:divide-slate-800 text-xs">
+            <thead className="sticky top-0 z-10 bg-slate-50 dark:bg-slate-950">
+              <tr>
+                <th className="px-3 py-2 text-left font-bold text-slate-500 dark:text-slate-400">
+                  #
+                </th>
+                <th className="px-3 py-2 text-left font-bold text-slate-500 dark:text-slate-400">
+                  Location
+                </th>
+                <th className="px-3 py-2 text-left font-bold text-slate-500 dark:text-slate-400">
+                  PID2
+                </th>
+                <th className="px-3 py-2 text-left font-bold text-slate-500 dark:text-slate-400">
+                  Tyre Name
+                </th>
+                <th className="px-3 py-2 text-left font-bold text-slate-500 dark:text-slate-400">
+                  Order Name
+                </th>
+                <th className="px-3 py-2 text-center font-bold text-slate-500 dark:text-slate-400">
+                  FGS Status
+                </th>
+                <th className="px-3 py-2 text-right font-bold text-slate-500 dark:text-slate-400">
+                  Qty
+                </th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
+              {loadingAllSummary && summaryScope === "all" ? (
+                <tr>
+                  <td
+                    colSpan={7}
+                    className="px-4 py-6 text-center text-slate-500 dark:text-slate-400"
+                  >
+                    Loading all locations summary...
+                  </td>
+                </tr>
+              ) : summaryRows.length === 0 ? (
+                <tr>
+                  <td
+                    colSpan={7}
+                    className="px-4 py-6 text-center text-slate-500 dark:text-slate-400"
+                  >
+                    No summary records to display.
+                  </td>
+                </tr>
+              ) : (
+                <>
+                  {summaryRows.map((sr, idx) => (
+                    <tr
+                      key={`${sr.location}-${sr.orderName}-${sr.pid2}-${idx}`}
+                      className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40"
+                    >
+                      <td className="px-3 py-2 text-slate-400 tabular-nums">
+                        {idx + 1}
+                      </td>
+                      <td className="px-3 py-2 whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSearchQuery("");
+                            setSelectedLocation(sr.location);
+                          }}
+                          className={`rounded-md px-2 py-0.5 font-extrabold cursor-pointer ${
+                            isWipLocation(sr.location)
+                              ? "bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300"
+                              : "bg-indigo-100 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-300"
+                          }`}
+                        >
+                          {sr.location}
+                        </button>
+                      </td>
+                      <td className="px-3 py-2 font-mono font-semibold text-slate-900 dark:text-white whitespace-nowrap">
+                        {sr.pid2}
+                      </td>
+                      <td className="px-3 py-2 font-bold text-slate-800 dark:text-slate-100">
+                        {sr.tyreName}
+                      </td>
+                      <td className="px-3 py-2">
+                        <span className="inline-block rounded-md bg-blue-50 dark:bg-blue-950/60 px-2 py-0.5 font-bold text-blue-700 dark:text-blue-300">
+                          {sr.orderName}
+                        </span>
+                      </td>
+                      <td className="px-3 py-2 text-center whitespace-nowrap">
+                        {sr.fgsCount > 0 ? (
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-extrabold ${
+                              sr.fgsCount === sr.count
+                                ? "bg-emerald-100 dark:bg-emerald-950/80 text-emerald-700 dark:text-emerald-300"
+                                : "bg-amber-100 dark:bg-amber-950/80 text-amber-700 dark:text-amber-300"
+                            }`}
+                          >
+                            <CheckCircle2 className="h-3 w-3" />
+                            FGS {sr.fgsCount}/{sr.count}
+                          </span>
+                        ) : (
+                          <span className="text-slate-400 dark:text-slate-600">
+                            -
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-3 py-2 text-right font-black text-slate-900 dark:text-white tabular-nums">
+                        {sr.count}
+                      </td>
+                    </tr>
+                  ))}
+                  <tr className="bg-slate-100/90 dark:bg-slate-800/80 font-extrabold">
+                    <td
+                      colSpan={5}
+                      className="px-3 py-2.5 text-slate-800 dark:text-white"
+                    >
+                      TOTAL QTY
+                    </td>
+                    <td className="px-3 py-2.5 text-center text-emerald-700 dark:text-emerald-300 tabular-nums">
+                      {summaryTotals.totalFgsCount} / {summaryTotals.totalCount}
+                    </td>
+                    <td className="px-3 py-2.5 text-right text-sm text-indigo-700 dark:text-indigo-300 tabular-nums">
+                      {summaryTotals.totalCount}
+                    </td>
+                  </tr>
+                </>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
       {/* Stored Items Table + Search */}
       <section
         className={`rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm overflow-hidden ${hideOnPrint}`}
@@ -1212,23 +1681,8 @@ export default function LocationTab({
             <h3 className="text-sm font-bold text-slate-900 dark:text-white">
               {searchQuery.trim()
                 ? `Search Results Across All Locations (${items.length})`
-                : `Stored Tyres in ${selectedLocation} (${items.length})`}
+                : `Stored Barcodes in ${selectedLocation} (${items.length})`}
             </h3>
-            {tyreSummaryInLocation.length > 0 && (
-              <div className="mt-2 flex flex-wrap gap-1.5">
-                {tyreSummaryInLocation.map((ts) => (
-                  <span
-                    key={`${ts.pid2}-${ts.tyreName}`}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 px-2.5 py-1 text-[11px] font-semibold text-slate-700 dark:text-slate-200"
-                  >
-                    <span>{ts.tyreName}</span>
-                    <span className="rounded bg-indigo-600 px-1.5 py-0.2 text-[10px] font-extrabold text-white tabular-nums">
-                      {ts.count}
-                    </span>
-                  </span>
-                ))}
-              </div>
-            )}
           </div>
 
           <div className="relative w-full sm:w-80">
@@ -1274,6 +1728,9 @@ export default function LocationTab({
                 <th className="px-3 py-2.5 text-left font-bold text-slate-500 dark:text-slate-400">
                   Barcode
                 </th>
+                <th className="px-3 py-2.5 text-center font-bold text-slate-500 dark:text-slate-400">
+                  FGS Status
+                </th>
                 <th className="px-3 py-2.5 text-left font-bold text-slate-500 dark:text-slate-400">
                   Order Name
                 </th>
@@ -1288,7 +1745,7 @@ export default function LocationTab({
               {loading && items.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={readOnly ? 7 : 8}
+                    colSpan={readOnly ? 8 : 9}
                     className="px-4 py-10 text-center text-slate-500 dark:text-slate-400"
                   >
                     Loading location items...
@@ -1297,7 +1754,7 @@ export default function LocationTab({
               ) : items.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={readOnly ? 7 : 8}
+                    colSpan={readOnly ? 8 : 9}
                     className="px-4 py-10 text-center text-slate-500 dark:text-slate-400"
                   >
                     {searchQuery.trim()
@@ -1341,6 +1798,18 @@ export default function LocationTab({
                     </td>
                     <td className="px-3 py-2.5 font-mono text-slate-700 dark:text-slate-300 whitespace-nowrap">
                       {row.barcode}
+                    </td>
+                    <td className="px-3 py-2.5 text-center whitespace-nowrap">
+                      {row.inFgs ? (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-2.5 py-0.5 text-[10px] font-extrabold text-white">
+                          <CheckCircle2 className="h-3 w-3" />
+                          FGS Scanned
+                        </span>
+                      ) : (
+                        <span className="text-slate-400 dark:text-slate-600">
+                          -
+                        </span>
+                      )}
                     </td>
                     <td className="px-3 py-2.5">
                       <span className="inline-block rounded-md bg-emerald-50 dark:bg-emerald-950/60 px-2 py-0.5 font-bold text-emerald-700 dark:text-emerald-300">
