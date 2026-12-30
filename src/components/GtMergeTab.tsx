@@ -474,7 +474,7 @@ export default function GtMergeTab({
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-base font-extrabold text-slate-900 dark:text-white">
-                  GT Server Status (192.168.5.253 · GTDBSLTL)
+                  GT Server Status
                 </h2>
                 {bridgeStatus.checking && !bridgeStatus.checked ? (
                   <span className="rounded-full bg-slate-200 dark:bg-slate-800 px-3 py-0.5 text-xs font-bold text-slate-600 dark:text-slate-300">
