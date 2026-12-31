@@ -12,13 +12,54 @@ import { extractBarcodeParts, PdiScanRecord } from "@/lib/pdiHelpers";
 
 export const dynamic = "force-dynamic";
 
+export type PdiLocationStatus = "matched" | "mismatch" | "not_in_location";
+
 export interface PdiScanOutcome {
   barcode: string;
   pid2: string;
   tyreName: string;
   result: "scanned" | "wrong_pid" | "duplicate" | "order_full";
   inFgs?: boolean;
+  locationStatus?: PdiLocationStatus;
+  locationRack?: string | null;
+  locationOrderName?: string | null;
   message: string;
+}
+
+function normalizeOrderNameForCompare(raw: unknown): string {
+  return String(raw || "")
+    .trim()
+    .replace(/\s+/g, " ")
+    .toUpperCase();
+}
+
+function evaluateLocationMatch(
+  locDoc: { location?: unknown; orderName?: unknown } | undefined,
+  pdiOrderName: string
+): {
+  locationStatus: PdiLocationStatus;
+  locationRack: string | null;
+  locationOrderName: string | null;
+} {
+  if (!locDoc) {
+    return {
+      locationStatus: "not_in_location",
+      locationRack: null,
+      locationOrderName: null,
+    };
+  }
+  const rack = String(locDoc.location || "").trim() || null;
+  const locOrder = String(locDoc.orderName || "").trim();
+  const isSameOrder =
+    Boolean(locOrder) &&
+    normalizeOrderNameForCompare(locOrder) ===
+      normalizeOrderNameForCompare(pdiOrderName);
+
+  return {
+    locationStatus: isSameOrder ? "matched" : "mismatch",
+    locationRack: rack,
+    locationOrderName: locOrder || null,
+  };
 }
 
 let pdiIndexesReady = false;
@@ -88,6 +129,51 @@ export async function GET(req: NextRequest) {
     }
 
     const typedOrders = ordersRaw as unknown as LiveOrder[];
+    const selectedOrderMeta = orderCol
+      ? typedOrders.find((o) => o.colLetter === orderCol)
+      : undefined;
+
+    const scanBarcodes = (selectedOrderScans as Array<{ barcode?: string }>)
+      .map((s) => String(s.barcode || "").trim().toUpperCase())
+      .filter(Boolean);
+
+    const locMatchesForSelected =
+      scanBarcodes.length > 0
+        ? await db
+            .collection<{
+              barcode?: string;
+              location?: string;
+              orderName?: string;
+            }>("fgs_locations")
+            .find(
+              { barcode: { $in: scanBarcodes } },
+              { projection: { _id: 0, barcode: 1, location: 1, orderName: 1 } }
+            )
+            .toArray()
+        : [];
+
+    const locByBarcode = new Map<
+      string,
+      { location?: unknown; orderName?: unknown }
+    >();
+    for (const loc of locMatchesForSelected) {
+      locByBarcode.set(String(loc.barcode || "").trim().toUpperCase(), loc);
+    }
+
+    const enrichedSelectedScans = selectedOrderScans.map((scan) => {
+      const bc = String(scan.barcode || "").trim().toUpperCase();
+      const targetOrderName =
+        selectedOrderMeta?.orderName || String(scan.orderName || "");
+      const locCheck = evaluateLocationMatch(
+        locByBarcode.get(bc),
+        targetOrderName
+      );
+      return {
+        ...scan,
+        ...locCheck,
+      };
+    });
+
     let completeOrders = 0;
     let totalOrderQty = 0;
     let totalPdiScanned = 0;
@@ -129,7 +215,7 @@ export async function GET(req: NextRequest) {
 
     return NextResponse.json({
       orders,
-      scans: selectedOrderScans,
+      scans: enrichedSelectedScans,
       totals: {
         totalOrders: orders.length,
         completeOrders,
@@ -211,28 +297,40 @@ export async function POST(req: NextRequest) {
     }
 
     const pdiCol = db.collection("pdi_scans");
-    const [existingDupes, currentPidCount, fgsMatches, tyreDoc] = await Promise.all([
-      pdiCol
-        .find(
-          { barcode: { $in: barcodes } },
-          { projection: { _id: 0, barcode: 1, orderName: 1, orderCol: 1 } }
-        )
-        .toArray(),
-      pdiCol.countDocuments({ orderCol, pid2: selectedPid2Raw }),
-      db
-        .collection("fgs_scans")
-        .find(
-          { barcode: { $in: barcodes } },
-          { projection: { _id: 0, barcode: 1 } }
-        )
-        .toArray(),
-      db
-        .collection("tyres")
-        .findOne(
-          { pid2: { $in: [selectedPid2Raw, targetItem.pid2] } },
-          { projection: { _id: 0, tyreName: 1 } }
-        ) as Promise<Pick<TyreBalanceRow, "tyreName"> | null>,
-    ]);
+    const [existingDupes, currentPidCount, fgsMatches, locMatches, tyreDoc] =
+      await Promise.all([
+        pdiCol
+          .find(
+            { barcode: { $in: barcodes } },
+            { projection: { _id: 0, barcode: 1, orderName: 1, orderCol: 1 } }
+          )
+          .toArray(),
+        pdiCol.countDocuments({ orderCol, pid2: selectedPid2Raw }),
+        db
+          .collection("fgs_scans")
+          .find(
+            { barcode: { $in: barcodes } },
+            { projection: { _id: 0, barcode: 1 } }
+          )
+          .toArray(),
+        db
+          .collection<{
+            barcode?: string;
+            location?: string;
+            orderName?: string;
+          }>("fgs_locations")
+          .find(
+            { barcode: { $in: barcodes } },
+            { projection: { _id: 0, barcode: 1, location: 1, orderName: 1 } }
+          )
+          .toArray(),
+        db
+          .collection("tyres")
+          .findOne(
+            { pid2: { $in: [selectedPid2Raw, targetItem.pid2] } },
+            { projection: { _id: 0, tyreName: 1 } }
+          ) as Promise<Pick<TyreBalanceRow, "tyreName"> | null>,
+      ]);
 
     const dupeMap = new Map<string, { orderName: string; orderCol: string }>();
     for (const d of existingDupes) {
@@ -243,6 +341,13 @@ export async function POST(req: NextRequest) {
     }
 
     const fgsSet = new Set(fgsMatches.map((f) => String(f.barcode).toUpperCase()));
+    const locMap = new Map<
+      string,
+      { location?: unknown; orderName?: unknown }
+    >();
+    for (const loc of locMatches) {
+      locMap.set(String(loc.barcode || "").trim().toUpperCase(), loc);
+    }
     const tyreName = targetItem.tyreName || tyreDoc?.tyreName || selectedPid2Raw;
 
     let remaining = Math.max(0, (targetItem.qty || 0) - currentPidCount);
@@ -309,13 +414,29 @@ export async function POST(req: NextRequest) {
         scannedBy: session.user.username,
       });
 
+      const locCheck = evaluateLocationMatch(
+        locMap.get(barcode),
+        orderDoc.orderName || ""
+      );
+      const locNote =
+        locCheck.locationStatus === "matched"
+          ? `LOCATION: Matched (${locCheck.locationRack || "-"})`
+          : locCheck.locationStatus === "mismatch"
+          ? `LOCATION Mismatch: Scanned for "${
+              locCheck.locationOrderName || "No Order"
+            }" (${locCheck.locationRack || "-"})`
+          : "LOCATION: Not scanned in LOCATION";
+
       outcomes.push({
         barcode,
         pid2: selectedPid2Raw,
         tyreName,
         result: "scanned",
         inFgs,
-        message: `Scanned for ${selectedPid2Raw} (${targetItem.qty - remaining}/${targetItem.qty}).`,
+        ...locCheck,
+        message: `Saved for ${selectedPid2Raw} (${
+          targetItem.qty - remaining
+        }/${targetItem.qty}) · ${locNote}`,
       });
     }
 

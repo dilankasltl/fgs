@@ -22,6 +22,7 @@ import {
   XCircle,
   ArrowRight,
   Layers,
+  MapPin,
 } from "lucide-react";
 
 interface PdiOrderItem {
@@ -49,6 +50,8 @@ interface PdiOrderSummary {
   items: PdiOrderItem[];
 }
 
+type PdiLocationStatus = "matched" | "mismatch" | "not_in_location";
+
 interface PdiScanRow {
   barcode: string;
   pid2: string;
@@ -59,6 +62,9 @@ interface PdiScanRow {
   stencilNo: string;
   grade: string;
   inFgs: boolean;
+  locationStatus?: PdiLocationStatus;
+  locationRack?: string | null;
+  locationOrderName?: string | null;
   scannedAt: string;
   scannedBy: string;
 }
@@ -69,6 +75,9 @@ interface PdiScanOutcome {
   tyreName: string;
   result: "scanned" | "wrong_pid" | "duplicate" | "order_full";
   inFgs?: boolean;
+  locationStatus?: PdiLocationStatus;
+  locationRack?: string | null;
+  locationOrderName?: string | null;
   message: string;
 }
 
@@ -280,6 +289,23 @@ export default function ReadyToPdiTab({
       (s) => s.pid2.trim().toUpperCase() === selectedPid2.trim().toUpperCase()
     );
   }, [scans, scanScope, selectedPid2]);
+
+  const locationCheckStats = useMemo(() => {
+    const matched = scans.filter((s) => s.locationStatus === "matched");
+    const mismatched = scans.filter((s) => s.locationStatus === "mismatch");
+    const notInLocation = scans.filter(
+      (s) => !s.locationStatus || s.locationStatus === "not_in_location"
+    );
+    const nonMatchingOrderAll = scans.filter(
+      (s) => s.locationStatus !== "matched"
+    );
+    return {
+      matchedCount: matched.length,
+      mismatchCount: mismatched.length,
+      notInLocationCount: notInLocation.length,
+      nonMatchingOrderAll,
+    };
+  }, [scans]);
 
   async function handleSelectOrder(colLetter: string) {
     setSelectedOrderCol(colLetter);
@@ -1077,12 +1103,20 @@ export default function ReadyToPdiTab({
                   <div className="space-y-1.5 max-h-40 overflow-y-auto">
                     {outcomes.map((out, i) => {
                       const isOk = out.result === "scanned";
+                      const isLocMismatch =
+                        isOk && out.locationStatus === "mismatch";
+                      const isNotInLoc =
+                        isOk && out.locationStatus === "not_in_location";
                       const isDup = out.result === "duplicate";
                       return (
                         <div
                           key={`${out.barcode}-${i}`}
                           className={`flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs border ${
-                            isOk
+                            isLocMismatch
+                              ? "bg-amber-50 dark:bg-amber-950/50 border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-200"
+                              : isNotInLoc
+                              ? "bg-cyan-50 dark:bg-cyan-950/40 border-cyan-200 dark:border-cyan-800/60 text-cyan-900 dark:text-cyan-200"
+                              : isOk
                               ? "bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800/60 text-emerald-800 dark:text-emerald-200"
                               : isDup
                               ? "bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800/60 text-amber-800 dark:text-amber-200"
@@ -1090,7 +1124,9 @@ export default function ReadyToPdiTab({
                           }`}
                         >
                           <div className="flex items-center gap-2 min-w-0">
-                            {isOk ? (
+                            {isLocMismatch ? (
+                              <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                            ) : isOk ? (
                               <CheckCircle2 className="h-4 w-4 shrink-0" />
                             ) : isDup ? (
                               <CopyCheck className="h-4 w-4 shrink-0" />
@@ -1108,6 +1144,127 @@ export default function ReadyToPdiTab({
                   </div>
                 )}
               </div>
+
+              {/* LOCATION Order Check — Separate Mismatch & Not-Scanned Panel */}
+              {scans.length > 0 && (
+                <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm overflow-hidden">
+                  <div className="p-4 border-b border-slate-200/70 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-2">
+                      <MapPin className="h-4 w-4 text-teal-600 dark:text-teal-400" />
+                      <div>
+                        <h4 className="text-sm font-bold text-slate-900 dark:text-white">
+                          LOCATION Order Check (Selected Order vs LOCATION)
+                        </h4>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                          Checks whether scanned tyres were assigned to{" "}
+                          <strong className="text-slate-700 dark:text-slate-200">
+                            {selectedOrder.orderName}
+                          </strong>{" "}
+                          in LOCATION. Non-matching &amp; un-scanned barcodes are listed separately below.
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold">
+                      <span className="rounded-full bg-emerald-100 dark:bg-emerald-950/80 px-2.5 py-1 text-emerald-700 dark:text-emerald-300 tabular-nums">
+                        Same Order: {fmtNum(locationCheckStats.matchedCount)}
+                      </span>
+                      <span className="rounded-full bg-rose-100 dark:bg-rose-950/80 px-2.5 py-1 text-rose-700 dark:text-rose-300 tabular-nums">
+                        Different Order: {fmtNum(locationCheckStats.mismatchCount)}
+                      </span>
+                      <span className="rounded-full bg-amber-100 dark:bg-amber-950/80 px-2.5 py-1 text-amber-800 dark:text-amber-300 tabular-nums">
+                        Not in LOCATION:{" "}
+                        {fmtNum(locationCheckStats.notInLocationCount)}
+                      </span>
+                    </div>
+                  </div>
+
+                  {locationCheckStats.nonMatchingOrderAll.length === 0 ? (
+                    <div className="px-4 py-3.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-50/50 dark:bg-emerald-950/20 flex items-center gap-2">
+                      <CheckCircle2 className="h-4 w-4 shrink-0" />
+                      All {fmtNum(scans.length)} scanned tyres in this order match LOCATION for &ldquo;{selectedOrder.orderName}&rdquo;!
+                    </div>
+                  ) : (
+                    <div className="max-h-64 overflow-auto">
+                      <table className="w-full text-left text-xs">
+                        <thead className="bg-rose-50/80 dark:bg-rose-950/30 text-slate-700 dark:text-slate-300 uppercase tracking-wider sticky top-0 z-10 border-b border-rose-200/80 dark:border-rose-900/50">
+                          <tr>
+                            <th className="px-3 py-2 font-semibold w-10">#</th>
+                            <th className="px-3 py-2 font-semibold">
+                              Barcode (Not Matching)
+                            </th>
+                            <th className="px-3 py-2 font-semibold">PID2</th>
+                            <th className="px-3 py-2 font-semibold">
+                              LOCATION Rack
+                            </th>
+                            <th className="px-3 py-2 font-semibold">
+                              Scanned Order in LOCATION
+                            </th>
+                            <th className="px-3 py-2 font-semibold text-center">
+                              Status
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                          {locationCheckStats.nonMatchingOrderAll.map(
+                            (scan, idx) => {
+                              const isMismatch =
+                                scan.locationStatus === "mismatch";
+                              return (
+                                <tr
+                                  key={`loc-diff-${scan.barcode}`}
+                                  className={
+                                    isMismatch
+                                      ? "bg-rose-50/30 dark:bg-rose-950/10"
+                                      : "bg-amber-50/30 dark:bg-amber-950/10"
+                                  }
+                                >
+                                  <td className="px-3 py-2 text-slate-500 dark:text-slate-400 tabular-nums">
+                                    {idx + 1}
+                                  </td>
+                                  <td className="px-3 py-2 font-mono font-bold text-slate-900 dark:text-white whitespace-nowrap">
+                                    {scan.barcode}
+                                  </td>
+                                  <td className="px-3 py-2 font-mono text-slate-700 dark:text-slate-300 whitespace-nowrap">
+                                    {scan.pid2}
+                                  </td>
+                                  <td className="px-3 py-2 font-mono font-semibold text-teal-700 dark:text-teal-300 whitespace-nowrap">
+                                    {scan.locationRack || "-"}
+                                  </td>
+                                  <td className="px-3 py-2 font-medium text-slate-800 dark:text-slate-200">
+                                    {isMismatch ? (
+                                      <span className="text-rose-700 dark:text-rose-300 font-semibold">
+                                        {scan.locationOrderName ||
+                                          "(No Order Assigned)"}
+                                      </span>
+                                    ) : (
+                                      <span className="text-amber-700 dark:text-amber-300 italic">
+                                        Not scanned in LOCATION
+                                      </span>
+                                    )}
+                                  </td>
+                                  <td className="px-3 py-2 text-center whitespace-nowrap">
+                                    {isMismatch ? (
+                                      <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 dark:bg-rose-950/80 px-2 py-0.5 text-[10px] font-bold text-rose-700 dark:text-rose-300">
+                                        <AlertTriangle className="h-3 w-3" />
+                                        Different Order
+                                      </span>
+                                    ) : (
+                                      <span className="inline-flex items-center rounded-full bg-amber-100 dark:bg-amber-950/80 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-300">
+                                        Not Scanned in LOCATION
+                                      </span>
+                                    )}
+                                  </td>
+                                </tr>
+                              );
+                            }
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Scanned Barcodes Table */}
               <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm overflow-hidden">
@@ -1156,6 +1313,9 @@ export default function ReadyToPdiTab({
                         <th className="px-3 py-2.5 font-semibold text-center">
                           FGS
                         </th>
+                        <th className="px-3 py-2.5 font-semibold">
+                          LOCATION Check
+                        </th>
                         <th className="px-3 py-2.5 font-semibold">Scanned At</th>
                         <th className="px-3 py-2.5 font-semibold">By</th>
                         {!readOnly && (
@@ -1169,7 +1329,7 @@ export default function ReadyToPdiTab({
                       {visibleScans.length === 0 ? (
                         <tr>
                           <td
-                            colSpan={readOnly ? 8 : 9}
+                            colSpan={readOnly ? 9 : 10}
                             className="px-4 py-8 text-center text-slate-500 dark:text-slate-400"
                           >
                             No tyres scanned yet for this selection.
@@ -1204,6 +1364,27 @@ export default function ReadyToPdiTab({
                               ) : (
                                 <span className="rounded-full bg-slate-100 dark:bg-slate-800 px-2 py-0.5 text-[10px] font-medium text-slate-500 dark:text-slate-400">
                                   No FGS
+                                </span>
+                              )}
+                            </td>
+                            <td className="px-3 py-2 whitespace-nowrap">
+                              {scan.locationStatus === "matched" ? (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 dark:bg-emerald-950/80 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                                  Same Order ({scan.locationRack || "-"})
+                                </span>
+                              ) : scan.locationStatus === "mismatch" ? (
+                                <span
+                                  title={`LOCATION Order: ${
+                                    scan.locationOrderName || "None"
+                                  }`}
+                                  className="inline-flex items-center gap-1 rounded-full bg-rose-100 dark:bg-rose-950/80 px-2 py-0.5 text-[10px] font-bold text-rose-700 dark:text-rose-300"
+                                >
+                                  {scan.locationOrderName || "Other Order"} (
+                                  {scan.locationRack || "-"})
+                                </span>
+                              ) : (
+                                <span className="rounded-full bg-amber-100 dark:bg-amber-950/80 px-2 py-0.5 text-[10px] font-semibold text-amber-800 dark:text-amber-300">
+                                  Not in LOCATION
                                 </span>
                               )}
                             </td>
