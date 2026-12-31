@@ -65,6 +65,8 @@ interface TyreRow {
   totalReqPcs: number;
   thisMonthReqPcs: number;
   availableStock: number;
+  isOngoing?: boolean;
+  ongoingPresses?: string[];
 }
 
 interface OrderItem extends TyreRow {
@@ -351,11 +353,19 @@ export default function Dashboard() {
   }, [currentUser, permissions, fetchOrders, fetchOutBadge]);
 
   useEffect(() => {
-    if (!currentUser || !permissions?.canViewFgs) return;
-    if (activeTab === "orders" && orders.length === 0 && !loadingOrders) {
+    if (!currentUser || !permissions) return;
+    if (activeTab === "balance" && permissions.canViewBalance) {
+      fetchBalance(balancePage, balanceSearch, onlyActiveTyres);
+    }
+    if (
+      activeTab === "orders" &&
+      permissions.canViewOrders &&
+      orders.length === 0 &&
+      !loadingOrders
+    ) {
       fetchOrders();
     }
-  }, [activeTab, currentUser, permissions, orders.length, loadingOrders, fetchOrders]);
+  }, [activeTab]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!currentUser || !permissions?.canViewBalance) return;
@@ -1178,7 +1188,25 @@ export default function Dashboard() {
                           className="hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors"
                         >
                           <td className="px-3 py-2.5 font-mono font-semibold text-slate-900 dark:text-white whitespace-nowrap">
-                            {t.pid2 || "-"}
+                            <div className="inline-flex items-center gap-1.5">
+                              <span>{t.pid2 || "-"}</span>
+                              {t.isOngoing && (
+                                <span
+                                  title={
+                                    t.ongoingPresses &&
+                                    t.ongoingPresses.length > 0
+                                      ? `LIVE RUNNING in: ${t.ongoingPresses.join(
+                                          ", "
+                                        )}`
+                                      : "LIVE RUNNING in LIVE PLAN"
+                                  }
+                                  className="inline-flex items-center gap-1 rounded-full bg-emerald-100 dark:bg-emerald-950/80 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wide text-emerald-700 dark:text-emerald-300 ring-1 ring-inset ring-emerald-500/40"
+                                >
+                                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                                  ONGOING
+                                </span>
+                              )}
+                            </div>
                           </td>
                           <td className="px-3 py-2.5 text-slate-800 dark:text-slate-200">
                             {t.tyreName}

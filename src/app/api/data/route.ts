@@ -1,11 +1,77 @@
 import { NextRequest, NextResponse } from "next/server";
+import type { Db } from "mongodb";
 import { getDb } from "@/lib/mongodb";
-import type { LiveOrder } from "@/lib/excelParser";
+import type { LiveOrder, TyreBalanceRow } from "@/lib/excelParser";
 import { getFgsCountsByOrderAndPid } from "@/lib/fgsAllocator";
 import { computeGtInspectionPending } from "@/lib/gtAllocator";
 import { getSessionUser } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
+
+async function getOngoingLivePlanMap(db: Db): Promise<Map<string, string[]>> {
+  const lines = await db
+    .collection("live_plan_lines")
+    .find(
+      {},
+      {
+        projection: {
+          _id: 0,
+          "presses.pressName": 1,
+          "presses.slots.livePid2": 1,
+          "presses.livePid2": 1,
+        },
+      }
+    )
+    .toArray();
+
+  const map = new Map<string, string[]>();
+  const addPid = (rawPid: unknown, pressName: string) => {
+    const key = String(rawPid || "").trim().toUpperCase();
+    if (!key) return;
+    let list = map.get(key);
+    if (!list) {
+      list = [];
+      map.set(key, list);
+    }
+    if (pressName && !list.includes(pressName)) {
+      list.push(pressName);
+    }
+  };
+
+  for (const line of lines) {
+    const presses = Array.isArray(line.presses) ? line.presses : [];
+    for (const p of presses) {
+      const pName = String(p?.pressName || "").trim();
+      if (Array.isArray(p?.slots) && p.slots.length > 0) {
+        for (const s of p.slots) {
+          addPid(s?.livePid2, pName);
+        }
+      } else if (p?.livePid2) {
+        addPid(p.livePid2, pName);
+      }
+    }
+  }
+  return map;
+}
+
+function attachOngoingToTyres(
+  tyres: TyreBalanceRow[],
+  ongoingMap: Map<string, string[]>
+) {
+  return tyres.map((t) => {
+    const pidKey = (t.pid || "").trim().toUpperCase();
+    const pid2Key = (t.pid2 || "").trim().toUpperCase();
+    const presses =
+      (pid2Key ? ongoingMap.get(pid2Key) : undefined) ||
+      (pidKey ? ongoingMap.get(pidKey) : undefined);
+    const isOngoing = Boolean(presses && presses.length > 0);
+    return {
+      ...t,
+      isOngoing,
+      ...(isOngoing ? { ongoingPresses: presses } : {}),
+    };
+  });
+}
 
 function attachFgsToOrders(
   orders: LiveOrder[],
@@ -68,6 +134,12 @@ export async function GET(req: NextRequest) {
       const page = Math.max(1, Number(searchParams.get("page") || "1"));
       const limit = Math.min(200, Math.max(10, Number(searchParams.get("limit") || "50")));
 
+      const ongoingMap = await getOngoingLivePlanMap(db);
+      const ongoingKeys = Array.from(ongoingMap.keys());
+      const ongoingVariants = Array.from(
+        new Set([...ongoingKeys, ...ongoingKeys.map((k) => k.toLowerCase())])
+      );
+
       const filter: Record<string, unknown> = {};
       if (q) {
         const escaped = q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -87,6 +159,12 @@ export async function GET(req: NextRequest) {
               { availableStock: { $gt: 0 } },
               { left: { $nin: ["-", ""] } },
               { right: { $nin: ["-", ""] } },
+              ...(ongoingVariants.length > 0
+                ? [
+                    { pid2: { $in: ongoingVariants } },
+                    { pid: { $in: ongoingVariants } },
+                  ]
+                : []),
             ],
           },
         ];
@@ -105,7 +183,10 @@ export async function GET(req: NextRequest) {
 
       return NextResponse.json({
         meta,
-        tyres,
+        tyres: attachOngoingToTyres(
+          tyres as unknown as TyreBalanceRow[],
+          ongoingMap
+        ),
         total,
         page,
         limit,
@@ -114,7 +195,7 @@ export async function GET(req: NextRequest) {
     }
 
     // Default: return meta + orders + first page of tyres
-    const [orders, counts, totalTyresCount, tyres] = await Promise.all([
+    const [orders, counts, totalTyresCount, tyres, ongoingMap] = await Promise.all([
       db
         .collection("orders")
         .find({}, { projection: { _id: 0 } })
@@ -128,6 +209,7 @@ export async function GET(req: NextRequest) {
         .sort({ rowNum: 1 })
         .limit(50)
         .toArray(),
+      getOngoingLivePlanMap(db),
     ]);
 
     const typedDefaultOrders = orders as unknown as LiveOrder[];
@@ -140,7 +222,10 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({
       meta,
       orders: attachFgsToOrders(typedDefaultOrders, counts, gtDefaultResult),
-      tyres,
+      tyres: attachOngoingToTyres(
+        tyres as unknown as TyreBalanceRow[],
+        ongoingMap
+      ),
       totalTyresCount,
     });
   } catch (err) {
