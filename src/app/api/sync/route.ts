@@ -2,6 +2,7 @@ import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { getDb } from "@/lib/mongodb";
 import {
+  LiveOrder,
   normalizeDropboxDownloadUrl,
   parseOrderBalanceBuffer,
   TyreBalanceRow,
@@ -37,6 +38,7 @@ function tyreEqual(a: TyreBalanceRow, b: TyreBalanceRow): boolean {
 
 export async function POST(req: NextRequest) {
   const startedAt = Date.now();
+  let syncLockOwner: string | null = null;
   try {
     const session = await getSessionUser();
     if (!session) {
@@ -53,6 +55,44 @@ export async function POST(req: NextRequest) {
     const existingMeta = await metaCol.findOne({
       _id: "current" as unknown as never,
     });
+
+    // Prevent concurrent auto-sync / manual-sync stampedes from duplicating work
+    const lockOwner = crypto.randomUUID();
+    const nowMs = Date.now();
+    const lockUntilMs = nowMs + 55_000;
+    const lockRes = await db.collection("app_flags").findOneAndUpdate(
+      {
+        _id: "sync_lock" as unknown as never,
+        $or: [
+          { lockedUntil: { $lt: nowMs } },
+          { lockedUntil: { $exists: false } },
+        ],
+      },
+      {
+        $set: {
+          owner: lockOwner,
+          lockedUntil: lockUntilMs,
+          updatedAt: new Date(nowMs).toISOString(),
+        },
+      },
+      { upsert: true, returnDocument: "after" }
+    ).catch(() => null);
+
+    if (!lockRes || lockRes.owner !== lockOwner) {
+      if (ifChanged && existingMeta) {
+        return NextResponse.json({
+          ok: true,
+          unchanged: true,
+          liveMonth: existingMeta.liveMonth,
+          totalTyres: existingMeta.totalTyres,
+          totalLiveOrders: existingMeta.totalLiveOrders,
+          syncedAt: existingMeta.syncedAt,
+          durationMs: Date.now() - startedAt,
+        });
+      }
+    } else {
+      syncLockOwner = lockOwner;
+    }
 
     const savedUrl =
       (typeof existingMeta?.sourceUrl === "string" &&
@@ -198,11 +238,34 @@ export async function POST(req: NextRequest) {
       newlyAllocatedFromExcess: 0,
     };
 
-    if (ordersHash !== existingMeta?.ordersHash) {
-      await ordersCol.deleteMany({});
-      if (parsed.orders.length > 0) {
-        await ordersCol.insertMany(parsed.orders, { ordered: false });
+    // Deduplicate parsed orders by colLetter just in case
+    const uniqueOrdersMap = new Map<string, LiveOrder>();
+    for (const o of parsed.orders) {
+      uniqueOrdersMap.set(o.colLetter, o);
+    }
+    const dedupedOrders = Array.from(uniqueOrdersMap.values());
+    const newColLetters = dedupedOrders.map((o) => o.colLetter);
+
+    const existingOrdersCount = await ordersCol.countDocuments({});
+    if (
+      ordersHash !== existingMeta?.ordersHash ||
+      existingOrdersCount !== dedupedOrders.length
+    ) {
+      await ordersCol
+        .createIndex({ colLetter: 1 }, { unique: true })
+        .catch(() => {});
+
+      const orderBulkOps = dedupedOrders.map((order) => ({
+        replaceOne: {
+          filter: { colLetter: order.colLetter },
+          replacement: order,
+          upsert: true,
+        },
+      }));
+      if (orderBulkOps.length > 0) {
+        await ordersCol.bulkWrite(orderBulkOps, { ordered: false });
       }
+      await ordersCol.deleteMany({ colLetter: { $nin: newColLetters } });
       realloc = await reallocateAllScans(db);
     }
 
@@ -247,5 +310,19 @@ export async function POST(req: NextRequest) {
       },
       { status: 500 }
     );
+  } finally {
+    if (syncLockOwner) {
+      try {
+        const db = await getDb();
+        await db
+          .collection("app_flags")
+          .deleteOne({
+            _id: "sync_lock" as unknown as never,
+            owner: syncLockOwner,
+          });
+      } catch {
+        // ignore lock cleanup errors
+      }
+    }
   }
 }
