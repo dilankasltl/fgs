@@ -13,7 +13,8 @@ export type FgsTabKey =
   | "timeline"
   | "out"
   | "gt_merge"
-  | "ready_pdi";
+  | "ready_pdi"
+  | "reband";
 
 export const ALL_FGS_TABS: FgsTabKey[] = [
   "balance",
@@ -24,6 +25,7 @@ export const ALL_FGS_TABS: FgsTabKey[] = [
   "out",
   "gt_merge",
   "ready_pdi",
+  "reband",
 ];
 
 export const PERERA_FGS_TABS: FgsTabKey[] = [
@@ -77,6 +79,7 @@ export interface UserPermissions {
   canViewOut: boolean;
   canViewGtMerge: boolean;
   canViewReadyPdi: boolean;
+  canViewReband: boolean;
   canEditFgs: boolean;
   canDeleteCompletePdi: boolean;
   canViewPlanning: boolean;
@@ -132,6 +135,7 @@ export function toSafeUser(user: UserDoc): SafeUser {
 }
 
 export function getPermissionsForUser(user: SafeUser): UserPermissions {
+  const lowerUsername = user.username.toLowerCase();
   if (user.role === "admin") {
     return {
       canViewBalance: true,
@@ -143,6 +147,7 @@ export function getPermissionsForUser(user: SafeUser): UserPermissions {
       canViewOut: true,
       canViewGtMerge: true,
       canViewReadyPdi: true,
+      canViewReband: true,
       canEditFgs: true,
       canDeleteCompletePdi: true,
       canViewPlanning: true,
@@ -163,6 +168,7 @@ export function getPermissionsForUser(user: SafeUser): UserPermissions {
       canViewOut: false,
       canViewGtMerge: false,
       canViewReadyPdi: false,
+      canViewReband: false,
       canEditFgs: false,
       canDeleteCompletePdi: false,
       canViewPlanning: true,
@@ -187,6 +193,10 @@ export function getPermissionsForUser(user: SafeUser): UserPermissions {
   const canViewOut = hasTab("out");
   const canViewGtMerge = hasTab("gt_merge");
   const canViewReadyPdi = hasTab("ready_pdi");
+  // REBAND access is restricted to Dimuthu, Dhammika, and Admin (unless explicitly granted in allowedTabs)
+  const canViewReband = customTabs
+    ? customTabs.has("reband")
+    : lowerUsername === "dimuthu" || lowerUsername === "dhammika";
   const canViewFgs =
     canViewOrders ||
     canViewFgsTab ||
@@ -194,11 +204,11 @@ export function getPermissionsForUser(user: SafeUser): UserPermissions {
     canViewTimeline ||
     canViewOut ||
     canViewGtMerge ||
-    canViewReadyPdi;
+    canViewReadyPdi ||
+    canViewReband;
 
   const canDeleteCompletePdi =
-    user.username.toLowerCase() === "dhammika" ||
-    Boolean(user.canDeleteCompletePdi);
+    lowerUsername === "dhammika" || Boolean(user.canDeleteCompletePdi);
 
   if (user.role === "fgs") {
     return {
@@ -211,6 +221,7 @@ export function getPermissionsForUser(user: SafeUser): UserPermissions {
       canViewOut,
       canViewGtMerge,
       canViewReadyPdi,
+      canViewReband,
       canEditFgs: !user.readOnly,
       canDeleteCompletePdi,
       canViewPlanning: false,
@@ -231,6 +242,7 @@ export function getPermissionsForUser(user: SafeUser): UserPermissions {
     canViewOut,
     canViewGtMerge,
     canViewReadyPdi,
+    canViewReband,
     canEditFgs: !user.readOnly,
     canDeleteCompletePdi,
     canViewPlanning: true,

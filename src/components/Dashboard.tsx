@@ -30,6 +30,8 @@ import {
   MapPin,
   GitMerge,
   ClipboardCheck,
+  Wrench,
+  Repeat,
 } from "lucide-react";
 import FgsTab from "@/components/FgsTab";
 import LocationTab from "@/components/LocationTab";
@@ -37,6 +39,7 @@ import GtMergeTab from "@/components/GtMergeTab";
 import TimeLineTab from "@/components/TimeLineTab";
 import OutTab from "@/components/OutTab";
 import ReadyToPdiTab from "@/components/ReadyToPdiTab";
+import RebandTab from "@/components/RebandTab";
 import MouldCapacityTab from "@/components/MouldCapacityTab";
 import ShipmentDateTab from "@/components/ShipmentDateTab";
 import LivePlanTab from "@/components/LivePlanTab";
@@ -132,6 +135,7 @@ function getFirstAllowedTab(
   | "timeline"
   | "out"
   | "ready_pdi"
+  | "reband"
   | "users" {
   if (perms.canViewBalance) return "balance";
   if (perms.canViewPlanning) return "srt_moulds";
@@ -142,6 +146,7 @@ function getFirstAllowedTab(
   if (perms.canViewOut) return "out";
   if (perms.canViewGtMerge) return "gt_merge";
   if (perms.canViewReadyPdi) return "ready_pdi";
+  if (perms.canViewReband) return "reband";
   if (perms.canManageUsers) return "users";
   return "balance";
 }
@@ -165,6 +170,7 @@ export default function Dashboard() {
     | "timeline"
     | "out"
     | "ready_pdi"
+    | "reband"
     | "users"
   >("balance");
   const [meta, setMeta] = useState<SyncMeta | null>(null);
@@ -196,11 +202,8 @@ export default function Dashboard() {
   const [selectedOrderCol, setSelectedOrderCol] = useState<string>("");
   const [itemSearch, setItemSearch] = useState("");
 
-  // OUT total badge
-  const [outTotals, setOutTotals] = useState({
-    totalOutQty: 0,
-    totalFgsInvert: 0,
-  });
+  // REPAIR total badge
+  const [repairTotalQty, setRepairTotalQty] = useState(0);
 
   // Initialize theme from localStorage or system preference
   useEffect(() => {
@@ -265,10 +268,7 @@ export default function Dashboard() {
       if (!res.ok) return;
       const data = await res.json();
       if (data?.totals) {
-        setOutTotals({
-          totalOutQty: data.totals.totalOutQty || 0,
-          totalFgsInvert: data.totals.totalFgsInvert || 0,
-        });
+        setRepairTotalQty(data.totals.totalRepairQty || 0);
       }
     } catch {
       // ignore
@@ -929,9 +929,9 @@ export default function Dashboard() {
                   : "text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white"
               }`}
             >
-              <LogOut className="h-4 w-4" />
-              OUT
-              {outTotals.totalOutQty > 0 && (
+              <Wrench className="h-4 w-4" />
+              REPAIR
+              {repairTotalQty > 0 && (
                 <span
                   className={`rounded-full px-2 py-0.5 text-xs ${
                     activeTab === "out"
@@ -939,12 +939,7 @@ export default function Dashboard() {
                       : "bg-orange-100 dark:bg-orange-950 text-orange-700 dark:text-orange-300"
                   }`}
                 >
-                  {fmtNum(outTotals.totalOutQty)}
-                </span>
-              )}
-              {outTotals.totalFgsInvert > 0 && (
-                <span className="rounded-full bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
-                  {outTotals.totalFgsInvert} INVERT
+                  {fmtNum(repairTotalQty)}
                 </span>
               )}
             </button>
@@ -979,6 +974,21 @@ export default function Dashboard() {
               READY TO PDI
             </button>
             )}
+
+            {permissions.canViewReband && (
+            <button
+              type="button"
+              onClick={() => setActiveTab("reband")}
+              className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition-all cursor-pointer ${
+                activeTab === "reband"
+                  ? "bg-gradient-to-r from-fuchsia-600 to-indigo-600 text-white shadow-sm"
+                  : "text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white"
+              }`}
+            >
+              <Repeat className="h-4 w-4" />
+              REBAND
+            </button>
+            )}
             </>
             )}
 
@@ -1005,7 +1015,8 @@ export default function Dashboard() {
         {meta &&
           permissions.canViewFgs &&
           activeTab !== "gt_merge" &&
-          activeTab !== "ready_pdi" && (
+          activeTab !== "ready_pdi" &&
+          activeTab !== "reband" && (
           <div className="no-print grid grid-cols-2 gap-3 lg:grid-cols-4">
             <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-sm flex items-center justify-between">
               <div>
@@ -1723,11 +1734,14 @@ export default function Dashboard() {
           <TimeLineTab />
         )}
 
-        {/* TAB 5: OUT SCANNING */}
+        {/* TAB 5: REPAIR SCANNING */}
         {activeTab === "out" && permissions.canViewOut && (
           <OutTab
             readOnly={!permissions.canEditFgs}
-            onOutChanged={fetchOutBadge}
+            onOutChanged={() => {
+              fetchOutBadge();
+              fetchOrders();
+            }}
           />
         )}
 
@@ -1738,6 +1752,17 @@ export default function Dashboard() {
             canDeleteCompletePdi={permissions.canDeleteCompletePdi}
             refreshKey={syncVersion}
             onPdiChanged={fetchOrders}
+          />
+        )}
+
+        {/* TAB: REBAND (Dimuthu, Dhammika, Admin only) */}
+        {activeTab === "reband" && permissions.canViewReband && (
+          <RebandTab
+            readOnly={!permissions.canEditFgs}
+            onRebandChanged={() => {
+              fetchOrders();
+              if (permissions.canViewOut) fetchOutBadge();
+            }}
           />
         )}
 

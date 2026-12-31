@@ -4,25 +4,31 @@ import type { TyreBalanceRow } from "@/lib/excelParser";
 import {
   extractPid2FromBarcode,
   parseBarcodeInput,
+  reallocateAllScans,
 } from "@/lib/fgsAllocator";
 import { getSessionUser } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
 
-export interface OutScanRecord {
+export interface RepairScanRecord {
   barcode: string;
   pid2: string;
   tyreName: string;
-  fgsInvert: boolean;
-  fgsInvertedAt: string | null;
+  removedFromFgs: boolean;
+  removedFromLocation: string | null;
+  previousOrderName: string;
+  status: "Transfer to REPAIR";
   scannedAt: string;
+  scannedBy: string;
 }
 
-export interface OutScanOutcome {
+export interface RepairScanOutcome {
   barcode: string;
   pid2: string;
   tyreName: string;
-  result: "out" | "duplicate" | "unknown_pid";
+  removedFromFgs: boolean;
+  removedFromLocation: string | null;
+  result: "transferred" | "duplicate" | "unknown_pid";
   message: string;
 }
 
@@ -47,63 +53,88 @@ export async function GET(req: NextRequest) {
         { barcode: { $regex: escaped, $options: "i" } },
         { pid2: { $regex: escaped, $options: "i" } },
         { tyreName: { $regex: escaped, $options: "i" } },
+        { removedFromLocation: { $regex: escaped, $options: "i" } },
+        { previousOrderName: { $regex: escaped, $options: "i" } },
       ];
     }
 
-    const outCol = db.collection("out_scans");
-    const [scans, pidSummary, totalOutQty, totalFgsInvert] = await Promise.all([
-      outCol
-        .find(filter, { projection: { _id: 0 } })
-        .sort({ scannedAt: -1 })
-        .limit(300)
-        .toArray(),
-      outCol
-        .aggregate<{
-          pid2: string;
-          tyreName: string;
-          qty: number;
-          fgsInvertCount: number;
-        }>([
-          ...(q ? [{ $match: filter }] : []),
-          {
-            $group: {
-              _id: "$pid2",
-              tyreName: { $first: "$tyreName" },
-              qty: { $sum: 1 },
-              fgsInvertCount: {
-                $sum: { $cond: [{ $eq: ["$fgsInvert", true] }, 1, 0] },
+    const repairCol = db.collection("repair_scans");
+    const [scans, pidSummary, totalRepairQty, fromFgsCount, fromLocationCount] =
+      await Promise.all([
+        repairCol
+          .find(filter, { projection: { _id: 0 } })
+          .sort({ scannedAt: -1 })
+          .limit(300)
+          .toArray(),
+        repairCol
+          .aggregate<{
+            pid2: string;
+            tyreName: string;
+            qty: number;
+            fromFgsCount: number;
+            fromLocationCount: number;
+          }>([
+            ...(q ? [{ $match: filter }] : []),
+            {
+              $group: {
+                _id: "$pid2",
+                tyreName: { $first: "$tyreName" },
+                qty: { $sum: 1 },
+                fromFgsCount: {
+                  $sum: { $cond: [{ $eq: ["$removedFromFgs", true] }, 1, 0] },
+                },
+                fromLocationCount: {
+                  $sum: {
+                    $cond: [
+                      {
+                        $and: [
+                          { $ne: ["$removedFromLocation", null] },
+                          { $ne: ["$removedFromLocation", ""] },
+                        ],
+                      },
+                      1,
+                      0,
+                    ],
+                  },
+                },
               },
             },
-          },
-          {
-            $project: {
-              _id: 0,
-              pid2: "$_id",
-              tyreName: 1,
-              qty: 1,
-              fgsInvertCount: 1,
+            {
+              $project: {
+                _id: 0,
+                pid2: "$_id",
+                tyreName: 1,
+                qty: 1,
+                fromFgsCount: 1,
+                fromLocationCount: 1,
+              },
             },
-          },
-          { $sort: { qty: -1, pid2: 1 } },
-        ])
-        .toArray(),
-      outCol.countDocuments({}),
-      outCol.countDocuments({ fgsInvert: true }),
-    ]);
+            { $sort: { qty: -1, pid2: 1 } },
+          ])
+          .toArray(),
+        repairCol.countDocuments({}),
+        repairCol.countDocuments({ removedFromFgs: true }),
+        repairCol.countDocuments({
+          removedFromLocation: { $nin: [null, ""] },
+        }),
+      ]);
 
     return NextResponse.json({
       scans,
       pidSummary,
       totals: {
-        totalOutQty,
-        totalFgsInvert,
-        activeOutQty: Math.max(0, totalOutQty - totalFgsInvert),
+        totalRepairQty,
+        fromFgsCount,
+        fromLocationCount,
       },
     });
   } catch (err) {
-    console.error("OUT GET error:", err);
+    console.error("REPAIR GET error:", err);
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Failed to load OUT data." },
+      {
+        error:
+          err instanceof Error ? err.message : "Failed to load REPAIR data.",
+      },
       { status: 500 }
     );
   }
@@ -117,7 +148,10 @@ export async function POST(req: NextRequest) {
     }
     if (!session.permissions.canViewOut || !session.permissions.canEditFgs) {
       return NextResponse.json(
-        { error: "Read-only access: OUT scanning is disabled for your account." },
+        {
+          error:
+            "Read-only access: REPAIR scanning is disabled for your account.",
+        },
         { status: 403 }
       );
     }
@@ -134,7 +168,9 @@ export async function POST(req: NextRequest) {
     }
 
     const db = await getDb();
-    const outCol = db.collection("out_scans");
+    const repairCol = db.collection("repair_scans");
+    const fgsCol = db.collection("fgs_scans");
+    const locCol = db.collection("fgs_locations");
     const tyresCol = db.collection("tyres");
 
     const extracted = barcodes.map((barcode) => ({
@@ -146,89 +182,192 @@ export async function POST(req: NextRequest) {
       new Set([...uniquePids, ...uniquePids.map((p) => p.toLowerCase())])
     );
 
-    const [existingDocs, matchingTyres] = await Promise.all([
-      outCol
-        .find({ barcode: { $in: barcodes } }, { projection: { barcode: 1 } })
-        .toArray(),
-      tyresCol
-        .find(
-          { pid2: { $in: pidQueryVariants } },
-          { projection: { _id: 0, pid2: 1, tyreName: 1 } }
-        )
-        .toArray(),
-    ]);
+    const [existingRepairDocs, fgsDocs, locDocs, matchingTyres] =
+      await Promise.all([
+        repairCol
+          .find({ barcode: { $in: barcodes } }, { projection: { barcode: 1 } })
+          .toArray(),
+        fgsCol
+          .find(
+            { barcode: { $in: barcodes } },
+            {
+              projection: {
+                _id: 0,
+                barcode: 1,
+                pid2: 1,
+                tyreName: 1,
+                matchedOrderName: 1,
+              },
+            }
+          )
+          .toArray(),
+        locCol
+          .find(
+            { barcode: { $in: barcodes } },
+            {
+              projection: {
+                _id: 0,
+                barcode: 1,
+                pid2: 1,
+                tyreName: 1,
+                location: 1,
+                orderName: 1,
+              },
+            }
+          )
+          .toArray(),
+        tyresCol
+          .find(
+            { pid2: { $in: pidQueryVariants } },
+            { projection: { _id: 0, pid2: 1, tyreName: 1 } }
+          )
+          .toArray(),
+      ]);
 
-    const existingBarcodeSet = new Set(
-      existingDocs.map((d) => String(d.barcode).toUpperCase())
+    const existingRepairSet = new Set(
+      existingRepairDocs.map((d) => String(d.barcode).toUpperCase())
     );
+    const fgsMap = new Map<
+      string,
+      { pid2: string; tyreName: string; matchedOrderName: string }
+    >();
+    for (const d of fgsDocs) {
+      fgsMap.set(String(d.barcode).toUpperCase(), {
+        pid2: String(d.pid2 || ""),
+        tyreName: String(d.tyreName || ""),
+        matchedOrderName: String(d.matchedOrderName || ""),
+      });
+    }
+    const locMap = new Map<
+      string,
+      { pid2: string; tyreName: string; location: string; orderName: string }
+    >();
+    for (const d of locDocs) {
+      locMap.set(String(d.barcode).toUpperCase(), {
+        pid2: String(d.pid2 || ""),
+        tyreName: String(d.tyreName || ""),
+        location: String(d.location || ""),
+        orderName: String(d.orderName || ""),
+      });
+    }
 
     const tyreMap = new Map<string, TyreBalanceRow>();
     for (const t of matchingTyres as unknown as TyreBalanceRow[]) {
       tyreMap.set(t.pid2.trim().toUpperCase(), t);
     }
 
-    const docsToInsert: OutScanRecord[] = [];
-    const outcomes: OutScanOutcome[] = [];
+    const docsToInsert: RepairScanRecord[] = [];
+    const fgsBarcodesToRemove: string[] = [];
+    const locBarcodesToRemove: string[] = [];
+    const outcomes: RepairScanOutcome[] = [];
     const now = new Date().toISOString();
 
     for (const item of extracted) {
-      if (existingBarcodeSet.has(item.barcode)) {
+      const fgsMatch = fgsMap.get(item.barcode);
+      const locMatch = locMap.get(item.barcode);
+      const tyre = tyreMap.get(item.pid2);
+      const resolvedTyreName =
+        tyre?.tyreName || fgsMatch?.tyreName || locMatch?.tyreName || "";
+      const resolvedPid2 =
+        tyre?.pid2?.trim().toUpperCase() ||
+        fgsMatch?.pid2?.trim().toUpperCase() ||
+        locMatch?.pid2?.trim().toUpperCase() ||
+        item.pid2;
+
+      if (existingRepairSet.has(item.barcode)) {
         outcomes.push({
           barcode: item.barcode,
-          pid2: item.pid2,
-          tyreName: tyreMap.get(item.pid2)?.tyreName || "",
+          pid2: resolvedPid2,
+          tyreName: resolvedTyreName,
+          removedFromFgs: false,
+          removedFromLocation: null,
           result: "duplicate",
-          message: "Already scanned in OUT.",
+          message: "Already scanned in REPAIR.",
         });
         continue;
       }
 
-      const tyre = tyreMap.get(item.pid2);
-      if (!tyre) {
+      if (!tyre && !fgsMatch && !locMatch) {
         outcomes.push({
           barcode: item.barcode,
           pid2: item.pid2,
           tyreName: "",
+          removedFromFgs: false,
+          removedFromLocation: null,
           result: "unknown_pid",
-          message: `PID2 "${item.pid2}" not found in ORDER BALANCE.`,
+          message: `PID2 "${item.pid2}" not found in ORDER BALANCE, FGS, or LOCATION.`,
         });
         continue;
       }
 
-      const doc: OutScanRecord = {
+      const removedFromFgs = Boolean(fgsMatch);
+      const removedFromLocation = locMatch?.location || null;
+      if (removedFromFgs) fgsBarcodesToRemove.push(item.barcode);
+      if (removedFromLocation) locBarcodesToRemove.push(item.barcode);
+
+      const sources: string[] = [];
+      if (removedFromFgs) sources.push("FGS");
+      if (removedFromLocation) sources.push(`LOCATION (${removedFromLocation})`);
+
+      const message =
+        sources.length > 0
+          ? `Removed from ${sources.join(" & ")} → Transfer to REPAIR`
+          : "Transfer to REPAIR (Not in FGS/LOCATION)";
+
+      const doc: RepairScanRecord = {
         barcode: item.barcode,
-        pid2: tyre.pid2.trim().toUpperCase(),
-        tyreName: tyre.tyreName,
-        fgsInvert: false,
-        fgsInvertedAt: null,
+        pid2: resolvedPid2,
+        tyreName: resolvedTyreName,
+        removedFromFgs,
+        removedFromLocation,
+        previousOrderName:
+          fgsMatch?.matchedOrderName || locMatch?.orderName || "",
+        status: "Transfer to REPAIR",
         scannedAt: now,
+        scannedBy: session.user.username,
       };
       docsToInsert.push(doc);
-      existingBarcodeSet.add(item.barcode);
+      existingRepairSet.add(item.barcode);
 
       outcomes.push({
         barcode: doc.barcode,
         pid2: doc.pid2,
         tyreName: doc.tyreName,
-        result: "out",
-        message: "Dispatched to Shop Floor (OUT).",
+        removedFromFgs,
+        removedFromLocation,
+        result: "transferred",
+        message,
       });
     }
 
+    if (fgsBarcodesToRemove.length > 0) {
+      await fgsCol.deleteMany({ barcode: { $in: fgsBarcodesToRemove } });
+    }
+    if (locBarcodesToRemove.length > 0) {
+      await locCol.deleteMany({ barcode: { $in: locBarcodesToRemove } });
+    }
     if (docsToInsert.length > 0) {
-      await outCol.insertMany(docsToInsert, { ordered: false });
+      await repairCol.insertMany(docsToInsert, { ordered: false });
+    }
+    if (fgsBarcodesToRemove.length > 0) {
+      await reallocateAllScans(db);
     }
 
     return NextResponse.json({
       ok: true,
       processed: outcomes.length,
       inserted: docsToInsert.length,
+      removedFromFgsCount: fgsBarcodesToRemove.length,
+      removedFromLocationCount: locBarcodesToRemove.length,
       outcomes,
     });
   } catch (err) {
-    console.error("OUT POST error:", err);
+    console.error("REPAIR POST error:", err);
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Failed to process OUT scan." },
+      {
+        error:
+          err instanceof Error ? err.message : "Failed to process REPAIR scan.",
+      },
       { status: 500 }
     );
   }
@@ -242,7 +381,10 @@ export async function DELETE(req: NextRequest) {
     }
     if (!session.permissions.canViewOut || !session.permissions.canEditFgs) {
       return NextResponse.json(
-        { error: "Read-only access: deleting OUT scans is disabled for your account." },
+        {
+          error:
+            "Read-only access: deleting REPAIR scans is disabled for your account.",
+        },
         { status: 403 }
       );
     }
@@ -253,7 +395,7 @@ export async function DELETE(req: NextRequest) {
     const clearAll = searchParams.get("all") === "true";
 
     if (clearAll) {
-      await db.collection("out_scans").deleteMany({});
+      await db.collection("repair_scans").deleteMany({});
       return NextResponse.json({ ok: true, clearedAll: true });
     }
 
@@ -265,7 +407,7 @@ export async function DELETE(req: NextRequest) {
     }
 
     const res = await db
-      .collection("out_scans")
+      .collection("repair_scans")
       .deleteOne({ barcode: barcode.trim().toUpperCase() });
 
     return NextResponse.json({
@@ -273,9 +415,12 @@ export async function DELETE(req: NextRequest) {
       deletedCount: res.deletedCount,
     });
   } catch (err) {
-    console.error("OUT DELETE error:", err);
+    console.error("REPAIR DELETE error:", err);
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Failed to delete OUT scan." },
+      {
+        error:
+          err instanceof Error ? err.message : "Failed to delete REPAIR scan.",
+      },
       { status: 500 }
     );
   }

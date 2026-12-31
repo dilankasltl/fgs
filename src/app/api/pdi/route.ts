@@ -456,14 +456,16 @@ export async function DELETE(req: NextRequest) {
         );
       }
 
-      const [pdiDel, fgsDel, locDel, gtDel, outDel] = await Promise.all([
+      const [pdiDel, fgsDel, locDel, gtDel, repairDel] = await Promise.all([
         pdiCol.deleteMany({ barcode: { $in: barcodesToPurge } }),
         db.collection("fgs_scans").deleteMany({ barcode: { $in: barcodesToPurge } }),
         db
           .collection("fgs_locations")
           .deleteMany({ barcode: { $in: barcodesToPurge } }),
         db.collection("gt_scans").deleteMany({ barcode: { $in: barcodesToPurge } }),
-        db.collection("out_scans").deleteMany({ barcode: { $in: barcodesToPurge } }),
+        db
+          .collection("repair_scans")
+          .deleteMany({ barcode: { $in: barcodesToPurge } }),
       ]);
 
       if (fgsDel.deletedCount > 0) {
@@ -478,7 +480,7 @@ export async function DELETE(req: NextRequest) {
           fgs: fgsDel.deletedCount,
           location: locDel.deletedCount,
           gt: gtDel.deletedCount,
-          out: outDel.deletedCount,
+          out: repairDel.deletedCount,
         },
       });
     }

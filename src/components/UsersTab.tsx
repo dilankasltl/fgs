@@ -21,12 +21,16 @@ const FGS_TAB_OPTIONS: Array<{ key: FgsTabKey; label: string }> = [
   { key: "fgs", label: "FGS" },
   { key: "location", label: "LOCATION" },
   { key: "timeline", label: "TIME LINE" },
-  { key: "out", label: "OUT" },
+  { key: "out", label: "REPAIR" },
   { key: "gt_merge", label: "STOCK MERGE WITH GT" },
   { key: "ready_pdi", label: "READY TO PDI" },
+  { key: "reband", label: "REBAND" },
 ];
 
 const ALL_FGS_TAB_KEYS: FgsTabKey[] = FGS_TAB_OPTIONS.map((t) => t.key);
+const DEFAULT_FGS_TAB_KEYS: FgsTabKey[] = FGS_TAB_OPTIONS.filter(
+  (t) => t.key !== "reband"
+).map((t) => t.key);
 const PERERA_PRESET: FgsTabKey[] = ["balance", "orders", "fgs", "location"];
 const AKILA_PRESET: FgsTabKey[] = ["balance", "orders", "gt_merge", "ready_pdi"];
 
@@ -71,7 +75,7 @@ export default function UsersTab({ currentUsername }: UsersTabProps) {
   const [newDepartment, setNewDepartment] = useState("FGS");
   const [newReadOnly, setNewReadOnly] = useState(false);
   const [newAllowedTabs, setNewAllowedTabs] =
-    useState<FgsTabKey[]>(ALL_FGS_TAB_KEYS);
+    useState<FgsTabKey[]>(DEFAULT_FGS_TAB_KEYS);
   const [newCanDeleteCompletePdi, setNewCanDeleteCompletePdi] = useState(false);
   const [creating, setCreating] = useState(false);
 
@@ -195,7 +199,11 @@ export default function UsersTab({ currentUsername }: UsersTabProps) {
     setEditAllowedTabs(
       u.allowedTabs && u.allowedTabs.length > 0
         ? u.allowedTabs
-        : ALL_FGS_TAB_KEYS
+        : u.role === "admin" ||
+          u.username.toLowerCase() === "dimuthu" ||
+          u.username.toLowerCase() === "dhammika"
+        ? ALL_FGS_TAB_KEYS
+        : DEFAULT_FGS_TAB_KEYS
     );
     setEditCanDeleteCompletePdi(
       u.role === "admin" ||

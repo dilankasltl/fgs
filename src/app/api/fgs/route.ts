@@ -246,7 +246,6 @@ export async function POST(req: NextRequest) {
       }
 
       const assigned = assignSlotForPid(slotMap, item.pid2);
-      const isOutInvert = existingOutSet.has(item.barcode);
       const doc: FgsScanRecord = {
         barcode: item.barcode,
         pid2: tyre.pid2.trim().toUpperCase(),
@@ -255,15 +254,11 @@ export async function POST(req: NextRequest) {
         matchedOrderNo: assigned.matchedOrderNo,
         matchedOrderName: assigned.matchedOrderName,
         status: assigned.status,
-        fromOutInvert: isOutInvert,
+        fromOutInvert: false,
         scannedAt: now,
       };
       docsToInsert.push(doc);
       existingBarcodeSet.add(item.barcode);
-
-      if (isOutInvert) {
-        invertedOutBarcodes.push(item.barcode);
-      }
 
       const baseMsg =
         assigned.status === "allocated"
@@ -275,11 +270,11 @@ export async function POST(req: NextRequest) {
         pid2: doc.pid2,
         tyreName: doc.tyreName,
         result: assigned.status,
-        fromOutInvert: isOutInvert,
+        fromOutInvert: false,
         matchedOrderCol: assigned.matchedOrderCol,
         matchedOrderNo: assigned.matchedOrderNo,
         matchedOrderName: assigned.matchedOrderName,
-        message: isOutInvert ? `FGS INVERT — ${baseMsg}` : baseMsg,
+        message: baseMsg,
       });
     }
 

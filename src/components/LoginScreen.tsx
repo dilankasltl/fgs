@@ -11,7 +11,8 @@ export type FgsTabKey =
   | "timeline"
   | "out"
   | "gt_merge"
-  | "ready_pdi";
+  | "ready_pdi"
+  | "reband";
 
 export interface ClientUser {
   username: string;
@@ -34,6 +35,7 @@ export interface ClientPermissions {
   canViewOut: boolean;
   canViewGtMerge: boolean;
   canViewReadyPdi: boolean;
+  canViewReband: boolean;
   canEditFgs: boolean;
   canDeleteCompletePdi: boolean;
   canViewPlanning: boolean;
