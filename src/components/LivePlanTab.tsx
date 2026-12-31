@@ -20,7 +20,7 @@ import {
   Moon,
 } from "lucide-react";
 import {
-  computeLoadingSchedule,
+  computePressScheduleWithMouldChange,
   formatDurationHMM,
   HANDLING_TIME_MINUTES,
   type LoadingTimeItem,
@@ -54,6 +54,8 @@ interface LivePlanPressView {
   pressName: string;
   startTime: string;
   maxCuringMinutes: number;
+  finalMaxCuringMinutes?: number;
+  transitionLoadingNumber?: number | null;
   loadingTimes: LoadingTimeItem[];
   dayPlanTyres: number;
   nightPlanTyres: number;
@@ -156,7 +158,6 @@ function recomputeLines(lines: LivePlanLineView[]): {
     let lineWeight = 0;
 
     const updatedPresses = line.presses.map((p) => {
-      let maxCuringMinutes = 0;
       let activeMouldsCount = 0;
 
       for (const s of p.slots) {
@@ -164,19 +165,27 @@ function recomputeLines(lines: LivePlanLineView[]): {
         if (s.live.pid2) {
           runningAssigned++;
           activeMouldsCount++;
-          if (s.live.curingTimeMinutes > maxCuringMinutes) {
-            maxCuringMinutes = s.live.curingTimeMinutes;
-          }
         }
         if (s.changing.pid2) {
           changingAssigned++;
         }
       }
 
-      const loadingTimes = computeLoadingSchedule(
+      const scheduleRes = computePressScheduleWithMouldChange(
         p.startTime || "",
-        maxCuringMinutes
+        p.slots.map((s) => ({
+          livePid2: s.live.pid2,
+          liveCuringMinutes: s.live.curingTimeMinutes,
+          liveTotalProdBalance: s.live.totalProdBalance,
+          liveGreenWeight: s.live.greenTyreWeight,
+          changingPid2: s.changing.pid2,
+          changingCuringMinutes: s.changing.curingTimeMinutes,
+          changingGreenWeight: s.changing.greenTyreWeight,
+        }))
       );
+
+      const maxCuringMinutes = scheduleRes.initialMaxCuringMinutes;
+      const loadingTimes = scheduleRes.loadingTimes;
       const scheduledCount = loadingTimes.length;
       const dayLoadingsCount = loadingTimes.filter(
         (lt) => lt.shift === "DAY"
@@ -192,22 +201,29 @@ function recomputeLines(lines: LivePlanLineView[]): {
       let pressNightWeight = 0;
       let pressWeight = 0;
 
-      const updatedSlots = p.slots.map((s) => {
+      const updatedSlots = p.slots.map((s, sIdx) => {
         const dayNoOfTyres = scheduledCount > 0 ? dayLoadingsCount : 0;
         const nightNoOfTyres = scheduledCount > 0 ? nightLoadingsCount : 0;
         const effectiveNoOfTyres =
           scheduledCount > 0 ? scheduledCount : s.noOfTyres;
         if (s.live.pid2) {
           pressTyres += effectiveNoOfTyres;
-          pressDayWeight = round3(
-            pressDayWeight + s.live.greenTyreWeight * dayNoOfTyres
-          );
-          pressNightWeight = round3(
-            pressNightWeight + s.live.greenTyreWeight * nightNoOfTyres
-          );
-          pressWeight = round3(
-            pressWeight + s.live.greenTyreWeight * effectiveNoOfTyres
-          );
+          if (scheduledCount > 0) {
+            const sw = scheduleRes.slotWeights[sIdx];
+            pressDayWeight = round3(pressDayWeight + sw.dayWeight);
+            pressNightWeight = round3(pressNightWeight + sw.nightWeight);
+            pressWeight = round3(pressWeight + sw.totalWeight);
+          } else {
+            pressDayWeight = round3(
+              pressDayWeight + s.live.greenTyreWeight * dayNoOfTyres
+            );
+            pressNightWeight = round3(
+              pressNightWeight + s.live.greenTyreWeight * nightNoOfTyres
+            );
+            pressWeight = round3(
+              pressWeight + s.live.greenTyreWeight * effectiveNoOfTyres
+            );
+          }
         }
         return {
           ...s,
@@ -230,6 +246,8 @@ function recomputeLines(lines: LivePlanLineView[]): {
       return {
         ...p,
         maxCuringMinutes,
+        finalMaxCuringMinutes: scheduleRes.finalMaxCuringMinutes,
+        transitionLoadingNumber: scheduleRes.transitionLoadingNumber,
         loadingTimes,
         dayPlanTyres,
         nightPlanTyres,
@@ -1954,9 +1972,28 @@ export default function LivePlanTab({
                                                   Max C.T:{" "}
                                                   {formatDurationHMM(
                                                     press.maxCuringMinutes
-                                                  )}{" "}
+                                                  )}
+                                                  {press.finalMaxCuringMinutes &&
+                                                    press.finalMaxCuringMinutes >
+                                                      press.maxCuringMinutes && (
+                                                      <>
+                                                        {" "}
+                                                        &rarr;{" "}
+                                                        <strong className="text-rose-600 dark:text-rose-400">
+                                                          {formatDurationHMM(
+                                                            press.finalMaxCuringMinutes
+                                                          )}
+                                                        </strong>
+                                                      </>
+                                                    )}{" "}
                                                   + {HANDLING_TIME_MINUTES}m
                                                 </span>
+                                                {press.transitionLoadingNumber && (
+                                                  <span className="inline-flex items-center rounded bg-rose-500/15 dark:bg-rose-500/20 px-1.5 py-0.5 font-bold text-rose-700 dark:text-rose-300">
+                                                    Mould Change @ #
+                                                    {press.transitionLoadingNumber}
+                                                  </span>
+                                                )}
                                               </div>
 
                                               {/* DAY (07:00 AM - 07:00 PM) */}
@@ -1977,7 +2014,18 @@ export default function LivePlanTab({
                                                     dayTimes.map((lt, idx) => (
                                                       <span
                                                         key={`${press.pressId}-d-${idx}`}
-                                                        className="inline-flex items-center rounded bg-white dark:bg-slate-900 border border-amber-300/70 dark:border-amber-700/60 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900 dark:text-amber-200 tabular-nums"
+                                                        title={
+                                                          lt.mouldChanged
+                                                            ? `After mould change (C.T ${formatDurationHMM(
+                                                                lt.curingMinutes || 0
+                                                              )})`
+                                                            : undefined
+                                                        }
+                                                        className={`inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-semibold tabular-nums border ${
+                                                          lt.mouldChanged
+                                                            ? "bg-rose-50 dark:bg-rose-950/50 border-rose-300 dark:border-rose-700 text-rose-800 dark:text-rose-200"
+                                                            : "bg-white dark:bg-slate-900 border-amber-300/70 dark:border-amber-700/60 text-amber-900 dark:text-amber-200"
+                                                        }`}
                                                       >
                                                         {lt.timeLabel}
                                                       </span>
@@ -2005,7 +2053,18 @@ export default function LivePlanTab({
                                                       (lt, idx) => (
                                                         <span
                                                           key={`${press.pressId}-n-${idx}`}
-                                                          className="inline-flex items-center rounded bg-white dark:bg-slate-900 border border-violet-300/70 dark:border-violet-700/60 px-1.5 py-0.5 text-[10px] font-semibold text-violet-900 dark:text-violet-200 tabular-nums"
+                                                          title={
+                                                            lt.mouldChanged
+                                                              ? `After mould change (C.T ${formatDurationHMM(
+                                                                  lt.curingMinutes || 0
+                                                                )})`
+                                                              : undefined
+                                                          }
+                                                          className={`inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-semibold tabular-nums border ${
+                                                            lt.mouldChanged
+                                                              ? "bg-rose-50 dark:bg-rose-950/50 border-rose-300 dark:border-rose-700 text-rose-800 dark:text-rose-200"
+                                                              : "bg-white dark:bg-slate-900 border-violet-300/70 dark:border-violet-700/60 text-violet-900 dark:text-violet-200"
+                                                          }`}
                                                         >
                                                           {lt.timeLabel}
                                                         </span>

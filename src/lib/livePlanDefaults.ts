@@ -120,6 +120,159 @@ export interface LoadingTimeItem {
   timeLabel: string;
   isNextDay: boolean;
   shift: "DAY" | "NIGHT";
+  curingMinutes?: number;
+  mouldChanged?: boolean;
+}
+
+export interface PressScheduleSlotInput {
+  livePid2: string;
+  liveCuringMinutes: number;
+  liveTotalProdBalance: number | null;
+  liveGreenWeight: number;
+  changingPid2: string;
+  changingCuringMinutes: number;
+  changingGreenWeight: number;
+}
+
+export interface PressScheduleResult {
+  initialMaxCuringMinutes: number;
+  finalMaxCuringMinutes: number;
+  transitionLoadingNumber: number | null;
+  loadingTimes: LoadingTimeItem[];
+  slotWeights: Array<{
+    dayWeight: number;
+    nightWeight: number;
+    totalWeight: number;
+  }>;
+}
+
+/**
+ * Generates press loading times starting from Start Time + 20m handling time.
+ * Normally steps by (liveMaxCuringMinutes + 20m).
+ *
+ * Mould-change step-up rule:
+ * If any LIVE RUNNING slot has a MOULD CHANGING mould in front of it whose
+ * curing time is strictly greater than the press's initial LIVE RUNNING max
+ * curing time, and that LIVE RUNNING mould has a remaining production balance
+ * (totalProdBalance < 0, e.g. -2 => 2 tyres left to cure), then:
+ * - The first K loadings (1..K, where K = abs(totalProdBalance)) cure at the
+ *   initial LIVE RUNNING max curing time.
+ * - After those K tyres finish, starting at loading (K + 1), that slot runs
+ *   the MOULD CHANGING mould and the press curing time increases to include the
+ *   higher curing time for all subsequent loadings.
+ */
+export function computePressScheduleWithMouldChange(
+  startTimeHHMM: string,
+  slots: PressScheduleSlotInput[]
+): PressScheduleResult {
+  let initialMaxCuringMinutes = 0;
+  for (const s of slots) {
+    if (s.livePid2 && s.liveCuringMinutes > initialMaxCuringMinutes) {
+      initialMaxCuringMinutes = s.liveCuringMinutes;
+    }
+  }
+
+  const emptyWeights = () =>
+    slots.map(() => ({ dayWeight: 0, nightWeight: 0, totalWeight: 0 }));
+
+  if (
+    !startTimeHHMM ||
+    !/^\d{2}:\d{2}$/.test(startTimeHHMM) ||
+    initialMaxCuringMinutes <= 0
+  ) {
+    return {
+      initialMaxCuringMinutes,
+      finalMaxCuringMinutes: initialMaxCuringMinutes,
+      transitionLoadingNumber: null,
+      loadingTimes: [],
+      slotWeights: emptyWeights(),
+    };
+  }
+
+  // Determine per-slot switch threshold (number of LIVE loadings before changing)
+  const slotSwitchAfter = slots.map((s) => {
+    if (
+      s.livePid2 &&
+      s.changingPid2 &&
+      s.changingCuringMinutes > initialMaxCuringMinutes &&
+      s.liveTotalProdBalance !== null &&
+      s.liveTotalProdBalance < 0
+    ) {
+      const rem = Math.round(Math.abs(s.liveTotalProdBalance));
+      if (rem > 0) return rem;
+    }
+    return Infinity;
+  });
+
+  const [hh, mm] = startTimeHHMM.split(":").map(Number);
+  const startMin = hh * 60 + mm;
+  const firstLoading = startMin + HANDLING_TIME_MINUTES;
+
+  const loadingTimes: LoadingTimeItem[] = [];
+  const slotWeights = emptyWeights();
+
+  let currentTime = firstLoading;
+  let loadingIndex = 0;
+  let finalMaxCuringMinutes = initialMaxCuringMinutes;
+  let transitionLoadingNumber: number | null = null;
+
+  while (currentTime < NEXT_DAY_CUTOFF_MINUTES) {
+    loadingIndex += 1;
+
+    // Effective max curing time for THIS loading cycle
+    let cycleMaxCuring = initialMaxCuringMinutes;
+    let hasSwitched = false;
+
+    for (let i = 0; i < slots.length; i++) {
+      const s = slots[i];
+      if (!s.livePid2) continue;
+
+      const switched = loadingIndex > slotSwitchAfter[i];
+      if (switched) {
+        hasSwitched = true;
+        if (s.changingCuringMinutes > cycleMaxCuring) {
+          cycleMaxCuring = s.changingCuringMinutes;
+        }
+      }
+      const wt =
+        switched && s.changingGreenWeight > 0
+          ? s.changingGreenWeight
+          : s.liveGreenWeight;
+      if (currentTime < 19 * 60) {
+        slotWeights[i].dayWeight += wt;
+      } else {
+        slotWeights[i].nightWeight += wt;
+      }
+      slotWeights[i].totalWeight += wt;
+    }
+
+    if (cycleMaxCuring > finalMaxCuringMinutes) {
+      finalMaxCuringMinutes = cycleMaxCuring;
+      if (transitionLoadingNumber === null) {
+        transitionLoadingNumber = loadingIndex;
+      }
+    }
+
+    loadingTimes.push({
+      timeLabel: formatClock12h(currentTime),
+      isNextDay: currentTime >= 1440,
+      shift: currentTime < 19 * 60 ? "DAY" : "NIGHT",
+      curingMinutes: cycleMaxCuring,
+      mouldChanged: hasSwitched && cycleMaxCuring > initialMaxCuringMinutes,
+    });
+
+    const stepMin = cycleMaxCuring + HANDLING_TIME_MINUTES;
+    if (stepMin <= 0) break;
+    currentTime += stepMin;
+  }
+
+  return {
+    initialMaxCuringMinutes,
+    finalMaxCuringMinutes,
+    transitionLoadingNumber,
+    loadingTimes,
+    slotWeights,
+  };
 }
 
 /**

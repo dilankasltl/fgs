@@ -4,7 +4,7 @@ import { getDb } from "@/lib/mongodb";
 import { getSessionUser } from "@/lib/auth";
 import type { TyreBalanceRow } from "@/lib/excelParser";
 import {
-  computeLoadingSchedule,
+  computePressScheduleWithMouldChange,
   DEFAULT_PRESS_LINES,
   type LoadingTimeItem,
   makeId,
@@ -66,6 +66,8 @@ export interface LivePlanPressView {
   pressName: string;
   startTime: string;
   maxCuringMinutes: number;
+  finalMaxCuringMinutes?: number;
+  transitionLoadingNumber?: number | null;
   loadingTimes: LoadingTimeItem[];
   dayPlanTyres: number;
   nightPlanTyres: number;
@@ -319,22 +321,25 @@ export async function GET() {
           storedNoOfTyres: s.noOfTyres,
         }));
 
-        let maxCuringMinutes = 0;
-        let activeMouldsCount = 0;
+        const activeMouldsCount = resolved.filter((r) =>
+          Boolean(r.live.pid2)
+        ).length;
 
-        for (const r of resolved) {
-          if (r.live.pid2) {
-            activeMouldsCount++;
-            if (r.live.curingTimeMinutes > maxCuringMinutes) {
-              maxCuringMinutes = r.live.curingTimeMinutes;
-            }
-          }
-        }
-
-        const loadingTimes = computeLoadingSchedule(
+        const scheduleRes = computePressScheduleWithMouldChange(
           p.startTime || "",
-          maxCuringMinutes
+          resolved.map((r) => ({
+            livePid2: r.live.pid2,
+            liveCuringMinutes: r.live.curingTimeMinutes,
+            liveTotalProdBalance: r.live.totalProdBalance,
+            liveGreenWeight: r.live.greenTyreWeight,
+            changingPid2: r.changing.pid2,
+            changingCuringMinutes: r.changing.curingTimeMinutes,
+            changingGreenWeight: r.changing.greenTyreWeight,
+          }))
         );
+
+        const maxCuringMinutes = scheduleRes.initialMaxCuringMinutes;
+        const loadingTimes = scheduleRes.loadingTimes;
         const scheduledCount = loadingTimes.length;
         const dayLoadingsCount = loadingTimes.filter(
           (lt) => lt.shift === "DAY"
@@ -351,7 +356,7 @@ export async function GET() {
         let pressNightWeight = 0;
         let pressTotalWeight = 0;
 
-        const slots: LivePlanSlotView[] = resolved.map((r) => {
+        const slots: LivePlanSlotView[] = resolved.map((r, sIdx) => {
           const isAssigned = Boolean(r.live.pid2);
           const dayNoOfTyres = scheduledCount > 0 ? dayLoadingsCount : 0;
           const nightNoOfTyres = scheduledCount > 0 ? nightLoadingsCount : 0;
@@ -359,15 +364,22 @@ export async function GET() {
             scheduledCount > 0 ? scheduledCount : r.storedNoOfTyres;
           if (isAssigned) {
             pressTotalTyres += effectiveNoOfTyres;
-            pressDayWeight = round3(
-              pressDayWeight + r.live.greenTyreWeight * dayNoOfTyres
-            );
-            pressNightWeight = round3(
-              pressNightWeight + r.live.greenTyreWeight * nightNoOfTyres
-            );
-            pressTotalWeight = round3(
-              pressTotalWeight + r.live.greenTyreWeight * effectiveNoOfTyres
-            );
+            if (scheduledCount > 0) {
+              const sw = scheduleRes.slotWeights[sIdx];
+              pressDayWeight = round3(pressDayWeight + sw.dayWeight);
+              pressNightWeight = round3(pressNightWeight + sw.nightWeight);
+              pressTotalWeight = round3(pressTotalWeight + sw.totalWeight);
+            } else {
+              pressDayWeight = round3(
+                pressDayWeight + r.live.greenTyreWeight * dayNoOfTyres
+              );
+              pressNightWeight = round3(
+                pressNightWeight + r.live.greenTyreWeight * nightNoOfTyres
+              );
+              pressTotalWeight = round3(
+                pressTotalWeight + r.live.greenTyreWeight * effectiveNoOfTyres
+              );
+            }
           }
           return {
             slotId: r.slotId,
@@ -394,6 +406,8 @@ export async function GET() {
           pressName: p.pressName,
           startTime: p.startTime || "",
           maxCuringMinutes,
+          finalMaxCuringMinutes: scheduleRes.finalMaxCuringMinutes,
+          transitionLoadingNumber: scheduleRes.transitionLoadingNumber,
           loadingTimes,
           dayPlanTyres,
           nightPlanTyres,
